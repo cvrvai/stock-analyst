@@ -65,6 +65,8 @@ import type {
   ResolvedTheme,
   ScenarioKey,
   StockPayload,
+  StrategyAutomationMode,
+  StrategyPlaybookKey,
   TradePlan,
 } from "../types";
 
@@ -116,6 +118,117 @@ interface Props {
   onDismissEvidence?: () => void;
   onBackToExplanation?: (evidenceId: string) => void;
   fullscreenPanel?: React.ReactNode;
+}
+
+const RSI_PREFS_KEY = "stock-analyst-rsi-prefs-v1";
+const CANDLE_STYLE_KEY = "stock-analyst-candle-style-v1";
+
+interface RsiPrefs {
+  period: number;
+  ob: number;
+  os: number;
+}
+
+function loadRsiPrefs(): RsiPrefs {
+  try {
+    const raw = window.localStorage.getItem(RSI_PREFS_KEY);
+    if (raw) {
+      const p = JSON.parse(raw);
+      const period = Math.max(2, Math.min(50, Math.round(Number(p.period) || 14)));
+      const ob = Math.max(55, Math.min(95, Math.round(Number(p.ob) || 70)));
+      const os = Math.max(5, Math.min(45, Math.round(Number(p.os) || 30)));
+      return { period, ob, os };
+    }
+  } catch {
+    /* ignore */
+  }
+  return { period: 14, ob: 70, os: 30 };
+}
+
+function loadCandleStyle(): "candles" | "heikin_ashi" {
+  try {
+    return window.localStorage.getItem(CANDLE_STYLE_KEY) === "heikin_ashi" ? "heikin_ashi" : "candles";
+  } catch {
+    return "candles";
+  }
+}
+
+/** Deterministic Wilder's RSI computed from real close prices (matches indicators.py). */
+function computeWilderRsi(closes: (number | null)[], period: number): (number | null)[] {
+  const n = closes.length;
+  const out: (number | null)[] = new Array(n).fill(null);
+  if (n <= period || period < 2) return out;
+  const alpha = 1 / period;
+  let avgGain = 0;
+  let avgLoss = 0;
+  let initialized = false;
+  let gainsAcc = 0;
+  let lossesAcc = 0;
+  let count = 0;
+
+  for (let i = 1; i < n; i++) {
+    const prev = closes[i - 1];
+    const curr = closes[i];
+    if (prev === null || curr === null || !Number.isFinite(prev) || !Number.isFinite(curr)) continue;
+    const diff = curr - prev;
+    const gain = diff > 0 ? diff : 0;
+    const loss = diff < 0 ? -diff : 0;
+    if (!initialized) {
+      gainsAcc += gain;
+      lossesAcc += loss;
+      count += 1;
+      if (count === period) {
+        avgGain = gainsAcc / period;
+        avgLoss = lossesAcc / period;
+        initialized = true;
+        out[i] = avgLoss === 0 ? (avgGain === 0 ? 50 : 100) : 100 - 100 / (1 + avgGain / avgLoss);
+      }
+    } else {
+      avgGain = alpha * gain + (1 - alpha) * avgGain;
+      avgLoss = alpha * loss + (1 - alpha) * avgLoss;
+      out[i] = avgLoss === 0 ? (avgGain === 0 ? 50 : 100) : 100 - 100 / (1 + avgGain / avgLoss);
+    }
+  }
+  return out;
+}
+
+/** Visual-only Heikin Ashi transform (does NOT alter indicators, levels, or HUD Close). */
+function computeHeikinAshiBars(
+  bars: { time: Time; open: number; high: number; low: number; close: number }[]
+): { time: Time; open: number; high: number; low: number; close: number }[] {
+  if (!bars.length) return [];
+  const out: { time: Time; open: number; high: number; low: number; close: number }[] = [];
+  for (let i = 0; i < bars.length; i++) {
+    const b = bars[i];
+    const haClose = (b.open + b.high + b.low + b.close) / 4;
+    const haOpen = i === 0 ? (b.open + b.close) / 2 : (out[i - 1].open + out[i - 1].close) / 2;
+    const haHigh = Math.max(b.high, haOpen, haClose);
+    const haLow = Math.min(b.low, haOpen, haClose);
+    out.push({ time: b.time, open: haOpen, high: haHigh, low: haLow, close: haClose });
+  }
+  return out;
+}
+
+const STRATEGY_MODE_KEY = "stock-analyst-strategy-mode-v1";
+const VALID_STRATEGY_MODES = new Set<string>([
+  "off",
+  "auto",
+  "smc",
+  "breakout",
+  "trend_fib",
+  "divergence",
+  "reversal",
+  "heikin_trend",
+]);
+
+function loadStrategyMode(): StrategyAutomationMode {
+  try {
+    const raw = window.localStorage.getItem(STRATEGY_MODE_KEY);
+    if (raw && VALID_STRATEGY_MODES.has(raw)) return raw as StrategyAutomationMode;
+  } catch {
+    /* ignore */
+  }
+  return "off";
 }
 
 function getResponsiveViewport(
@@ -322,7 +435,17 @@ export function StockTerminalChart({
   const [showPdhPdl, setShowPdhPdl] = useState(false);
   const [showStructure, setShowStructure] = useState(false);
   const [showSDZones, setShowSDZones] = useState(false);
+  const [showFvg, setShowFvg] = useState(false);
+  const [showCandlePatterns, setShowCandlePatterns] = useState(false);
+  const [candleStyle, setCandleStyle] = useState<"candles" | "heikin_ashi">(() => loadCandleStyle());
+  const [rsiPrefs, setRsiPrefs] = useState<RsiPrefs>(() => loadRsiPrefs());
+  const [rsiPopoverOpen, setRsiPopoverOpen] = useState(false);
+  const rsiPopoverRef = useRef<HTMLDivElement | null>(null);
   const [showVolProfile, setShowVolProfile] = useState(false);
+  const [strategyMode, setStrategyMode] = useState<StrategyAutomationMode>(() => loadStrategyMode());
+  const [strategyMenuOpen, setStrategyMenuOpen] = useState(false);
+  const strategyMenuRef = useRef<HTMLDivElement | null>(null);
+  const lastAppliedStrategyRef = useRef<string>("");
   const [tfMenuOpen, setTfMenuOpen] = useState(false);
   const [autoPrefs, setAutoPrefs] = useState<AutoDrawPrefs>(() => loadAutoDrawPrefs());
   const [autoMenuOpen, setAutoMenuOpen] = useState(false);
@@ -352,6 +475,187 @@ export function StockTerminalChart({
   const prevViewRangeRef = useRef<{ from: number; to: number } | null>(null);
   const lastZoomedLockIdRef = useRef<string | null>(null);
   const effLowerMode: LowerMode = overrideLowerMode ?? lowerMode;
+
+  // Persist RSI & Candle Style preferences across stocks and timeframes
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(RSI_PREFS_KEY, JSON.stringify(rsiPrefs));
+    } catch {
+      /* ignore */
+    }
+  }, [rsiPrefs]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(CANDLE_STYLE_KEY, candleStyle);
+    } catch {
+      /* ignore */
+    }
+  }, [candleStyle]);
+
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(STRATEGY_MODE_KEY, strategyMode);
+    } catch {
+      /* ignore */
+    }
+  }, [strategyMode]);
+
+  const applyStrategyPlaybook = useCallback(
+    (key: StrategyPlaybookKey, lowerOverride?: LowerMode) => {
+      setChartMode("advanced");
+      setShowEmaExtra(false);
+      setShowPdhPdl(false);
+      setShowAvwap(false);
+      setOverrideLowerMode(null);
+      if (key === "smc") {
+        setCandleStyle("candles");
+        setShowEma(true);
+        setShowStructure(true);
+        setShowFvg(true);
+        setShowSDZones(true);
+        setShowSetupBox(true);
+        onToggleTradePlan?.(true);
+        setShowCandlePatterns(false);
+        setShowBb(false);
+        setShowVwap(false);
+        setShowVolProfile(false);
+        setShowLevels(false);
+        setAutoPrefs({ trendlines: false, srLines: false, fib: false, measure: false });
+        setLowerMode("off");
+      } else if (key === "breakout") {
+        setCandleStyle("candles");
+        setShowEma(true);
+        setShowSetupBox(true);
+        onToggleTradePlan?.(true);
+        setShowLevels(true);
+        setShowVolProfile(true);
+        setAutoPrefs({ trendlines: true, srLines: false, fib: false, measure: false });
+        setShowFvg(false);
+        setShowStructure(false);
+        setShowSDZones(false);
+        setShowBb(false);
+        setShowVwap(false);
+        setShowCandlePatterns(false);
+        setLowerMode("off");
+      } else if (key === "trend_fib") {
+        setCandleStyle("candles");
+        setShowEma(true);
+        setShowVwap(true);
+        setShowSetupBox(true);
+        onToggleTradePlan?.(true);
+        setAutoPrefs({ trendlines: false, srLines: false, fib: true, measure: false });
+        setShowFvg(false);
+        setShowStructure(false);
+        setShowSDZones(false);
+        setShowBb(false);
+        setShowVolProfile(false);
+        setShowCandlePatterns(false);
+        setShowLevels(false);
+        setLowerMode("adx");
+      } else if (key === "divergence") {
+        setCandleStyle("candles");
+        setShowEma(true);
+        setShowCandlePatterns(true);
+        setShowSetupBox(false);
+        onToggleTradePlan?.(false);
+        setShowFvg(false);
+        setShowStructure(false);
+        setShowSDZones(false);
+        setShowBb(false);
+        setShowVwap(false);
+        setShowVolProfile(false);
+        setShowLevels(false);
+        setAutoPrefs({ trendlines: false, srLines: false, fib: false, measure: false });
+        setLowerMode(lowerOverride || "rsi");
+      } else if (key === "reversal") {
+        setCandleStyle("candles");
+        setShowEma(true);
+        setShowBb(true);
+        setShowCandlePatterns(true);
+        setShowLevels(true);
+        setShowSetupBox(true);
+        onToggleTradePlan?.(true);
+        setShowFvg(false);
+        setShowStructure(false);
+        setShowSDZones(false);
+        setShowVwap(false);
+        setShowVolProfile(false);
+        setAutoPrefs({ trendlines: false, srLines: false, fib: false, measure: false });
+        setLowerMode("stoch_rsi");
+      } else if (key === "heikin_trend") {
+        setCandleStyle("heikin_ashi");
+        setShowEma(true);
+        setAutoPrefs({ trendlines: true, srLines: false, fib: false, measure: false });
+        setShowSetupBox(false);
+        onToggleTradePlan?.(false);
+        setShowFvg(false);
+        setShowStructure(false);
+        setShowSDZones(false);
+        setShowBb(false);
+        setShowVwap(false);
+        setShowVolProfile(false);
+        setShowCandlePatterns(false);
+        setShowLevels(false);
+        setLowerMode("macd");
+      }
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [onToggleTradePlan]
+  );
+
+  const resetToCleanChart = useCallback(() => {
+    setStrategyMode("off");
+    setStrategyMenuOpen(false);
+    lastAppliedStrategyRef.current = "";
+    setCandleStyle("candles");
+    setShowEma(true);
+    setShowEmaExtra(false);
+    setShowBb(false);
+    setShowVwap(false);
+    setShowAvwap(false);
+    setShowPdhPdl(false);
+    setShowStructure(false);
+    setShowSDZones(false);
+    setShowFvg(false);
+    setShowCandlePatterns(false);
+    setShowVolProfile(false);
+    setShowSetupBox(false);
+    onToggleTradePlan?.(false);
+    setShowLevels(false);
+    setAutoPrefs({ trendlines: false, srLines: false, fib: false, measure: false });
+    setLowerMode("off");
+    setOverrideLowerMode(null);
+    setChartMode("simple");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [onToggleTradePlan]);
+
+  // Automatically evaluate and apply the selected or best-fit strategy across stocks/timeframes
+  const stratAuto = stock.strategy_automation;
+  const resolvedStrategyKey: StrategyPlaybookKey | null =
+    strategyMode === "off"
+      ? null
+      : strategyMode === "auto"
+      ? (stratAuto?.recommended_key || "smc")
+      : strategyMode;
+
+  useEffect(() => {
+    if (strategyMode === "off" || !resolvedStrategyKey) {
+      lastAppliedStrategyRef.current = "";
+      return;
+    }
+    const pb = stratAuto?.playbooks.find((p) => p.key === resolvedStrategyKey);
+    const sig = `${stock.ticker}:${stock.timeframe}:${strategyMode}:${resolvedStrategyKey}:${pb?.lower_panel || ""}`;
+    if (lastAppliedStrategyRef.current === sig) return;
+    lastAppliedStrategyRef.current = sig;
+    const panel = pb?.lower_panel === "macd" ? "macd" : pb?.lower_panel === "rsi" ? "rsi" : undefined;
+    applyStrategyPlaybook(resolvedStrategyKey, panel);
+  }, [strategyMode, resolvedStrategyKey, stock.ticker, stock.timeframe, stratAuto, applyStrategyPlaybook]);
+
+  const rsiValues = useMemo<(number | null)[]>(() => {
+    if (rsiPrefs.period === 14) return stock.ohlcv.rsi_14;
+    return computeWilderRsi(stock.ohlcv.close, rsiPrefs.period);
+  }, [stock.ohlcv.close, stock.ohlcv.rsi_14, rsiPrefs.period]);
 
   // Persist Auto-Apply preferences so active tools follow across all stocks & timeframes
   useEffect(() => {
@@ -472,7 +776,7 @@ export function StockTerminalChart({
 
   // Close popovers on outside click
   useEffect(() => {
-    if (!indMenuOpen && !autoMenuOpen && !presetMenuOpen && !analysisMenuOpen && !tfMenuOpen && !settingsMenuOpen) return;
+    if (!indMenuOpen && !autoMenuOpen && !presetMenuOpen && !analysisMenuOpen && !tfMenuOpen && !settingsMenuOpen && !rsiPopoverOpen && !strategyMenuOpen) return;
     const onDown = (e: MouseEvent) => {
       const target = e.target as Node;
       if (indMenuOpen && indMenuRef.current && !indMenuRef.current.contains(target)) {
@@ -487,6 +791,12 @@ export function StockTerminalChart({
       if (settingsMenuOpen && settingsMenuRef.current && !settingsMenuRef.current.contains(target)) {
         setSettingsMenuOpen(false);
       }
+      if (rsiPopoverOpen && rsiPopoverRef.current && !rsiPopoverRef.current.contains(target)) {
+        setRsiPopoverOpen(false);
+      }
+      if (strategyMenuOpen && strategyMenuRef.current && !strategyMenuRef.current.contains(target)) {
+        setStrategyMenuOpen(false);
+      }
       if (
         autoMenuOpen &&
         autoRailRef.current &&
@@ -498,7 +808,7 @@ export function StockTerminalChart({
     };
     document.addEventListener("mousedown", onDown);
     return () => document.removeEventListener("mousedown", onDown);
-  }, [indMenuOpen, autoMenuOpen, presetMenuOpen, analysisMenuOpen, tfMenuOpen, settingsMenuOpen]);
+  }, [indMenuOpen, autoMenuOpen, presetMenuOpen, analysisMenuOpen, tfMenuOpen, settingsMenuOpen, rsiPopoverOpen, strategyMenuOpen]);
 
   // Build normalized bar times & lookup maps
   const prepared = useMemo(() => {
@@ -634,6 +944,10 @@ export function StockTerminalChart({
   const fcSmaRefs = useRef<ISeriesApi<"Line">[]>([]);
   const fcSma200Ref = useRef<ISeriesApi<"Line"> | null>(null);
   const fcRsiRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const rsiSeriesRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const rsiObLineRef = useRef<IPriceLine | null>(null);
+  const rsiOsLineRef = useRef<IPriceLine | null>(null);
+  const rawBarsRef = useRef<{ time: Time; open: number; high: number; low: number; close: number }[]>([]);
   const levelLinesRef = useRef<{ line: IPriceLine; price: number; title: string }[]>([]);
 
   const scheduleOverlaySync = useCallback(() => {
@@ -791,7 +1105,7 @@ export function StockTerminalChart({
     );
     candleRef.current = candleSeries;
 
-    const candleData = [];
+    const candleData: { time: Time; open: number; high: number; low: number; close: number }[] = [];
     for (let i = 0; i < prepared.len; i++) {
       const op = o.open[i];
       const hi = o.high[i];
@@ -800,7 +1114,8 @@ export function StockTerminalChart({
       if (op === null || hi === null || lo === null || cl === null) continue;
       candleData.push({ time: prepared.times[i], open: op, high: hi, low: lo, close: cl });
     }
-    candleSeries.setData(candleData);
+    rawBarsRef.current = candleData;
+    candleSeries.setData(candleStyle === "heikin_ashi" ? computeHeikinAshiBars(candleData) : candleData);
 
     // Lightweight primitive hook so every pan/zoom/Y-drag updates the SVG drawing layer 1:1
     const syncPrimitive: ISeriesPrimitive<Time> = {
@@ -1065,10 +1380,14 @@ export function StockTerminalChart({
         },
         2
       );
-      rsiSeries.setData(buildLineData(o.rsi_14));
-      rsiSeries.createPriceLine({ price: 70, color: DOWN_COLOR, lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: "OB" });
-      rsiSeries.createPriceLine({ price: 30, color: UP_COLOR, lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: "OS" });
+      rsiSeries.setData(buildLineData(rsiValues));
+      rsiSeriesRef.current = rsiSeries;
+      rsiObLineRef.current = rsiSeries.createPriceLine({ price: rsiPrefs.ob, color: DOWN_COLOR, lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: "OB" });
+      rsiOsLineRef.current = rsiSeries.createPriceLine({ price: rsiPrefs.os, color: UP_COLOR, lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: "OS" });
     } else if (effLower === "macd") {
+      rsiSeriesRef.current = null;
+      rsiObLineRef.current = null;
+      rsiOsLineRef.current = null;
       const histSeries = chart.addSeries(HistogramSeries, { priceLineVisible: false, lastValueVisible: false }, 2);
       const histData = [];
       for (let i = 0; i < prepared.len; i++) {
@@ -1228,6 +1547,9 @@ export function StockTerminalChart({
       levelLinesRef.current = [];
       evidencePriceLinesRef.current = [];
       boxAxisLinesRef.current = [];
+      rsiSeriesRef.current = null;
+      rsiObLineRef.current = null;
+      rsiOsLineRef.current = null;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [stock, effLowerMode, isIntraday, isSimple, prepared]);
@@ -1352,11 +1674,13 @@ export function StockTerminalChart({
 
     // Only alter lower pane or viewport when LOCKED (click), never on hover!
     if (lockedEvidenceId && activeEv) {
-      if (activeEv.category === "rsi" && lowerMode !== "rsi") {
+      const wantRsi = activeEv.category === "rsi" || (activeEv.category === "divergence" && activeEv.chartReferences.indicator === "rsi");
+      const wantMacd = activeEv.category === "macd" || (activeEv.category === "divergence" && activeEv.chartReferences.indicator === "macd");
+      if (wantRsi && lowerMode !== "rsi") {
         setOverrideLowerMode("rsi");
-      } else if (activeEv.category === "macd" && lowerMode !== "macd") {
+      } else if (wantMacd && lowerMode !== "macd") {
         setOverrideLowerMode("macd");
-      } else if (activeEv.category !== "rsi" && activeEv.category !== "macd" && overrideLowerMode !== null) {
+      } else if (!wantRsi && !wantMacd && overrideLowerMode !== null) {
         setOverrideLowerMode(null);
       }
 
@@ -1394,6 +1718,28 @@ export function StockTerminalChart({
     scheduleOverlaySync();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hoveredEvidenceId, lockedEvidenceId, evidences, isSimple, showEma, effLowerMode, isBoxVisible]);
+
+  // In-place Heikin Ashi / Candles switch (zero zoom loss)
+  useEffect(() => {
+    const cs = candleRef.current;
+    if (!cs || rawBarsRef.current.length === 0) return;
+    cs.setData(candleStyle === "heikin_ashi" ? computeHeikinAshiBars(rawBarsRef.current) : rawBarsRef.current);
+  }, [candleStyle]);
+
+  // In-place RSI period & OB/OS threshold update (zero chart recreate)
+  useEffect(() => {
+    const rs = rsiSeriesRef.current;
+    if (!rs) return;
+    const pts: { time: Time; value: number }[] = [];
+    for (let i = 0; i < prepared.len; i++) {
+      const v = rsiValues[i];
+      if (v === null || v === undefined || !Number.isFinite(v)) continue;
+      pts.push({ time: prepared.times[i], value: v });
+    }
+    rs.setData(pts);
+    rsiObLineRef.current?.applyOptions({ price: rsiPrefs.ob });
+    rsiOsLineRef.current?.applyOptions({ price: rsiPrefs.os });
+  }, [rsiValues, rsiPrefs.ob, rsiPrefs.os, prepared]);
 
   // In-place overlay toggles (Simple Mode keeps ONLY EMA 20 & EMA 50 + nearest Support/Resistance)
   useEffect(() => {
@@ -1972,8 +2318,17 @@ export function StockTerminalChart({
   const rangePct = op && hi !== null && lo !== null ? ((hi - lo) / op) * 100 : null;
   const barCls = (cl ?? 0) >= (op ?? 0) ? "tv-hud-up" : "tv-hud-down";
   const sma200Color = theme === "dark" ? SMA_COLORS.sma_200_dark : SMA_COLORS.sma_200_light;
-  const activeOverlayCount = [showEma, showSma, showBb, showVwap, autoPrefs.fib, showLevels, showSDZones, showSetupBox].filter(Boolean).length;
+  const activeOverlayCount = [showEma, showSma, showBb, showVwap, autoPrefs.fib, showLevels, showSDZones, showSetupBox, showFvg, showCandlePatterns].filter(Boolean).length;
   const lockedEvidence = lockedEvidenceId ? evidences.find((e) => e.id === lockedEvidenceId) ?? null : null;
+  const activeStrategyObj = resolvedStrategyKey
+    ? stratAuto?.playbooks.find((p) => p.key === resolvedStrategyKey) || null
+    : null;
+  const strategyBtnLabel =
+    strategyMode === "off"
+      ? "Strategy"
+      : strategyMode === "auto"
+      ? `Auto · ${activeStrategyObj?.short_name || "Best Fit"}`
+      : activeStrategyObj?.short_name || strategyMode;
 
   return (
     <div className={`tv-chart-shell${isFullscreen ? " is-fullscreen" : ""}`}>
@@ -2226,12 +2581,87 @@ export function StockTerminalChart({
                           onClick={() => {
                             setLowerMode(opt.key);
                             setOverrideLowerMode(null);
-                            setIndMenuOpen(false);
+                            if (opt.key !== "rsi") setIndMenuOpen(false);
                           }}
                         >
-                          {opt.label}
+                          {opt.key === "rsi" ? `RSI (${rsiPrefs.period})` : opt.label}
                         </button>
                       ))}
+                    </div>
+                    <div style={{ marginTop: 10, paddingTop: 8, borderTop: "1px solid var(--divider)" }}>
+                      <div className="tv-ind-title" style={{ marginBottom: 6 }}>RSI Settings</div>
+                      <div style={{ display: "flex", gap: 4, marginBottom: 6, flexWrap: "wrap" }}>
+                        {[6, 7, 14, 21].map((p) => (
+                          <button
+                            key={p}
+                            type="button"
+                            className="tv-ind-chip"
+                            aria-pressed={rsiPrefs.period === p}
+                            onClick={() => {
+                              setRsiPrefs((prev) => ({ ...prev, period: p }));
+                              setLowerMode("rsi");
+                              setOverrideLowerMode(null);
+                            }}
+                          >
+                            {p}
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          className="tv-ind-chip"
+                          onClick={() => setRsiPrefs({ period: 14, ob: 70, os: 30 })}
+                        >
+                          Reset
+                        </button>
+                      </div>
+                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 6 }}>
+                        <label style={{ fontSize: 10.5, color: "var(--text-secondary)", display: "flex", flexDirection: "column", gap: 2 }}>
+                          <span>Length</span>
+                          <input
+                            className="input tabular"
+                            type="number"
+                            min={2}
+                            max={50}
+                            value={rsiPrefs.period}
+                            onChange={(e) => {
+                              const v = Math.max(2, Math.min(50, Math.round(Number(e.target.value) || 14)));
+                              setRsiPrefs((prev) => ({ ...prev, period: v }));
+                              setLowerMode("rsi");
+                            }}
+                            style={{ padding: "3px 5px", fontSize: 12 }}
+                          />
+                        </label>
+                        <label style={{ fontSize: 10.5, color: "var(--text-secondary)", display: "flex", flexDirection: "column", gap: 2 }}>
+                          <span>OB</span>
+                          <input
+                            className="input tabular"
+                            type="number"
+                            min={55}
+                            max={95}
+                            value={rsiPrefs.ob}
+                            onChange={(e) => {
+                              const v = Math.max(55, Math.min(95, Math.round(Number(e.target.value) || 70)));
+                              setRsiPrefs((prev) => ({ ...prev, ob: v }));
+                            }}
+                            style={{ padding: "3px 5px", fontSize: 12 }}
+                          />
+                        </label>
+                        <label style={{ fontSize: 10.5, color: "var(--text-secondary)", display: "flex", flexDirection: "column", gap: 2 }}>
+                          <span>OS</span>
+                          <input
+                            className="input tabular"
+                            type="number"
+                            min={5}
+                            max={45}
+                            value={rsiPrefs.os}
+                            onChange={(e) => {
+                              const v = Math.max(5, Math.min(45, Math.round(Number(e.target.value) || 30)));
+                              setRsiPrefs((prev) => ({ ...prev, os: v }));
+                            }}
+                            style={{ padding: "3px 5px", fontSize: 12 }}
+                          />
+                        </label>
+                      </div>
                     </div>
                   </div>
                 </div>
@@ -2257,6 +2687,88 @@ export function StockTerminalChart({
             <PenTool size={12} aria-hidden="true" />
             <span>Drawings</span>
           </button>
+
+          {/* Auto Strategy Playbook Selector */}
+          <div ref={strategyMenuRef} style={{ position: "relative" }}>
+            <button
+              type="button"
+              className="tv-ind-btn"
+              aria-expanded={strategyMenuOpen}
+              aria-pressed={strategyMode !== "off"}
+              onClick={() => setStrategyMenuOpen((v) => !v)}
+              title="Automatically apply implemented trading strategies onto the chart"
+            >
+              <Layers size={12} aria-hidden="true" />
+              <span>{strategyBtnLabel}</span>
+              <ChevronDown size={11} aria-hidden="true" />
+            </button>
+            {strategyMenuOpen && (
+              <div
+                className="tv-tf-popover"
+                role="menu"
+                aria-label="Automated chart strategies"
+                style={{ left: 0, right: "auto", minWidth: 290, maxWidth: 330, padding: 8, zIndex: 35 }}
+              >
+                <button
+                  type="button"
+                  className="tv-ind-radio"
+                  aria-pressed={strategyMode === "auto"}
+                  style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 2, padding: "7px 8px" }}
+                  onClick={() => {
+                    lastAppliedStrategyRef.current = "";
+                    setStrategyMode("auto");
+                    setStrategyMenuOpen(false);
+                  }}
+                >
+                  <span style={{ fontWeight: 600 }}>Auto (Best Fit)</span>
+                  <span style={{ fontSize: 11, color: "var(--text-muted)", fontWeight: 400, textAlign: "left" }}>
+                    {stratAuto?.reason || "Picks the strongest strategy automatically per stock"}
+                  </span>
+                </button>
+                <div className="tv-menu-sep" />
+                {(stratAuto?.playbooks || []).map((pb) => {
+                  const isActive = strategyMode === pb.key;
+                  const isRec = stratAuto?.recommended_key === pb.key;
+                  return (
+                    <button
+                      key={pb.key}
+                      type="button"
+                      className="tv-ind-radio"
+                      aria-pressed={isActive}
+                      style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 2, padding: "6px 8px" }}
+                      onClick={() => {
+                        lastAppliedStrategyRef.current = "";
+                        setStrategyMode(pb.key);
+                        setStrategyMenuOpen(false);
+                      }}
+                    >
+                      <span style={{ display: "flex", width: "100%", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
+                        <span style={{ fontWeight: 500 }}>
+                          {pb.name}
+                          {isRec ? " · Best" : ""}
+                        </span>
+                        <span className="tabular" style={{ fontSize: 10.5, color: pb.active ? "var(--positive)" : "var(--text-muted)" }}>
+                          {pb.match_score}/100 · {pb.signal_count} sig
+                        </span>
+                      </span>
+                      <span style={{ fontSize: 11, color: "var(--text-muted)", fontWeight: 400, textAlign: "left" }}>
+                        {pb.signals.length > 0 ? pb.signals.join(" · ") : `Layers: ${pb.layers.slice(0, 3).join(", ")}`}
+                      </span>
+                    </button>
+                  );
+                })}
+                <div className="tv-menu-sep" />
+                <button
+                  type="button"
+                  className="tv-ind-radio"
+                  disabled={strategyMode === "off"}
+                  onClick={resetToCleanChart}
+                >
+                  Off (Clean Chart)
+                </button>
+              </div>
+            )}
+          </div>
 
           {/* Analysis Overlays Dropdown */}
           <div ref={analysisMenuRef} style={{ position: "relative" }}>
@@ -2297,6 +2809,22 @@ export function StockTerminalChart({
                   />
                   <span>Supply &amp; Support zones</span>
                 </label>
+                <label className="tv-ind-item">
+                  <input
+                    type="checkbox"
+                    checked={showFvg}
+                    onChange={(e) => setShowFvg(e.target.checked)}
+                  />
+                  <span>Fair Value Gaps (FVG)</span>
+                </label>
+                <label className="tv-ind-item">
+                  <input
+                    type="checkbox"
+                    checked={showCandlePatterns}
+                    onChange={(e) => setShowCandlePatterns(e.target.checked)}
+                  />
+                  <span>Candlestick Patterns</span>
+                </label>
                 <div className="tv-menu-sep" />
                 <button
                   type="button"
@@ -2333,6 +2861,15 @@ export function StockTerminalChart({
             </button>
             {settingsMenuOpen && (
               <div className="tv-tf-popover" role="menu" style={{ right: 0, left: "auto", minWidth: 215, padding: 10 }}>
+                <div className="tv-ind-title" style={{ marginBottom: 6 }}>Candle Type</div>
+                <div className="tv-mode-switch" role="group" aria-label="Candle type" style={{ width: "100%", marginBottom: 10 }}>
+                  <button type="button" style={{ flex: 1 }} aria-pressed={candleStyle === "candles"} onClick={() => setCandleStyle("candles")}>
+                    Candles
+                  </button>
+                  <button type="button" style={{ flex: 1 }} aria-pressed={candleStyle === "heikin_ashi"} onClick={() => setCandleStyle("heikin_ashi")}>
+                    Heikin Ashi
+                  </button>
+                </div>
                 <div className="tv-ind-title" style={{ marginBottom: 6 }}>Chart Style</div>
                 <div className="tv-mode-switch" role="group" aria-label="Chart mode" style={{ width: "100%", marginBottom: 8 }}>
                   <button type="button" style={{ flex: 1 }} aria-pressed={isSimple} onClick={() => setChartMode("simple")}>
@@ -2406,6 +2943,35 @@ export function StockTerminalChart({
             )}
             <button type="button" className="btn btn-ghost btn-sm" onClick={() => onDismissEvidence?.()}>
               Restore view (Esc)
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Active Strategy Strip (shown when Auto/Pinned strategy is active & no locked observation overrides) */}
+      {strategyMode !== "off" && !lockedEvidence && !activeScenario && (
+        <div className="tv-evidence-bar" role="status" aria-live="polite">
+          <div className="tv-evidence-bar-text" style={{ flexWrap: "wrap" }}>
+            <strong>{strategyMode === "auto" ? "Auto Strategy:" : "Strategy:"}</strong>
+            <span>{activeStrategyObj?.name || resolvedStrategyKey}</span>
+            {activeStrategyObj && (
+              <>
+                <span className="muted">
+                  {" "}
+                  — {activeStrategyObj.bias} · {activeStrategyObj.match_score}/100
+                  {activeStrategyObj.signals.length ? ` · ${activeStrategyObj.signals.slice(0, 2).join(" · ")}` : ""}
+                </span>
+              </>
+            )}
+          </div>
+          <div className="tv-evidence-bar-actions">
+            {activeStrategyObj && (
+              <span className="muted" style={{ fontSize: 11.5 }}>
+                {activeStrategyObj.layers.join(" · ")}
+              </span>
+            )}
+            <button type="button" className="btn btn-ghost btn-sm" onClick={resetToCleanChart}>
+              Off
             </button>
           </div>
         </div>
@@ -2584,6 +3150,141 @@ export function StockTerminalChart({
               />
             )}
 
+            {/* Active Fair Value Gaps (FVG) Overlay — de-overlapped & capped to nearest 3 */}
+            {showFvg && stock.structure?.fair_value_gaps && chartRef.current && candleRef.current && (() => {
+              const ts = chartRef.current!.timeScale();
+              const cs = candleRef.current!;
+              const lastClose = stock.ohlcv.close[stock.ohlcv.close.length - 1] ?? 0;
+              const activeFvgs = stock.structure.fair_value_gaps
+                .filter((g) => g.status !== "mitigated")
+                .slice()
+                .sort((a, b) => Math.abs((a.top + a.bottom) / 2 - lastClose) - Math.abs((b.top + b.bottom) / 2 - lastClose))
+                .slice(0, 3);
+              const labelRaw: { id: string; y: number }[] = [];
+              const mapped = activeFvgs.map((g, gi) => {
+                const yTop = cs.priceToCoordinate(g.top);
+                const yBot = cs.priceToCoordinate(g.bottom);
+                const x1 = ts.logicalToCoordinate(g.idx as Logical);
+                if (yTop === null || yBot === null || x1 === null) return null;
+                const top = Math.min(yTop, yBot);
+                const h = Math.max(3, Math.abs(yBot - yTop));
+                const rawY = h >= 14 ? top + h / 2 + 3 : top - 4;
+                labelRaw.push({ id: `fvg-${gi}`, y: rawY });
+                return { g, gi, top, h, left: Math.max(0, Math.min(plotBounds.width - 18, x1)) };
+              }).filter(Boolean) as { g: NonNullable<NonNullable<StockPayload["structure"]>["fair_value_gaps"]>[number]; gi: number; top: number; h: number; left: number }[];
+              const labelY = deoverlapYPositions(labelRaw, 15, 36, Math.max(48, plotBounds.height - 14));
+              return (
+                <g className="tv-fvg-layer" style={{ pointerEvents: "none" }}>
+                  {mapped.map(({ g, gi, top, h, left }) => {
+                    const isBull = g.kind === "bullish";
+                    const col = isBull ? "#16805A" : "#C64040";
+                    const textCol = theme === "dark" ? (isBull ? "#55BD91" : "#F07878") : col;
+                    const ly = labelY.get(`fvg-${gi}`) ?? (top + h / 2 + 3);
+                    const lbl = `${isBull ? "Bull" : "Bear"} FVG $${g.bottom.toFixed(2)}–$${g.top.toFixed(2)}`;
+                    return (
+                      <g key={`fvg-${gi}`}>
+                        <rect
+                          x={left}
+                          y={top}
+                          width={Math.max(18, plotBounds.width - left - 6)}
+                          height={h}
+                          fill={isBull ? "rgba(22, 128, 90, 0.12)" : "rgba(198, 64, 64, 0.11)"}
+                          stroke={col}
+                          strokeWidth={0.9}
+                          strokeDasharray="4 3"
+                        />
+                        <rect
+                          x={left + 4}
+                          y={ly - 9}
+                          width={lbl.length * 5.2 + 8}
+                          height={12}
+                          rx={3}
+                          fill={theme === "dark" ? "rgba(25, 25, 25, 0.88)" : "rgba(255, 255, 255, 0.9)"}
+                        />
+                        <text
+                          x={left + 8}
+                          y={ly}
+                          fontSize={9}
+                          fontWeight={600}
+                          fill={textCol}
+                          fontFamily="Inter, system-ui, sans-serif"
+                        >
+                          {lbl}
+                        </text>
+                      </g>
+                    );
+                  })}
+                </g>
+              );
+            })()}
+
+            {/* Rule-Based Candlestick Pattern Markers — staggered to avoid overlaps */}
+            {showCandlePatterns && stock.structure?.candlestick_patterns && chartRef.current && candleRef.current && (() => {
+              const ts = chartRef.current!.timeScale();
+              const cs = candleRef.current!;
+              const shortLabel = (name: string) =>
+                name.includes("Engulfing") ? (name.startsWith("Bull") ? "B.Eng" : "S.Eng")
+                : name === "Shooting Star" ? "Star"
+                : name === "Inside Bar" ? "IB"
+                : name;
+              let lastBullX = -999;
+              let lastBearX = -999;
+              let bullRow = 0;
+              let bearRow = 0;
+              return (
+                <g className="tv-cp-layer" style={{ pointerEvents: "none" }}>
+                  {stock.structure.candlestick_patterns.map((cp, ci) => {
+                    const x = ts.logicalToCoordinate(cp.idx as Logical);
+                    const y = cs.priceToCoordinate(cp.price);
+                    if (x === null || y === null || x < 8 || x > plotBounds.width - 12) return null;
+                    const isBull = cp.bias === "bullish";
+                    const isBear = cp.bias === "bearish";
+                    const col = isBull ? (theme === "dark" ? "#55BD91" : "#16805A") : isBear ? (theme === "dark" ? "#F07878" : "#C64040") : "#F0B90B";
+                    const sym = isBull ? "▲" : isBear ? "▼" : "◆";
+                    let ly: number;
+                    if (isBull) {
+                      bullRow = Math.abs(x - lastBullX) < 38 ? (bullRow + 1) % 2 : 0;
+                      lastBullX = x;
+                      ly = y + 14 + bullRow * 12;
+                    } else {
+                      bearRow = Math.abs(x - lastBearX) < 38 ? (bearRow + 1) % 2 : 0;
+                      lastBearX = x;
+                      ly = y - 10 - bearRow * 12;
+                    }
+                    return (
+                      <text key={`cp-${ci}`} x={x} y={ly} textAnchor="middle" fill={col} fontSize={9} fontWeight={700} fontFamily="Inter, system-ui, sans-serif">
+                        {sym} {shortLabel(cp.name)}
+                      </text>
+                    );
+                  })}
+                </g>
+              );
+            })()}
+
+            {/* Strategy Automation: Divergence Connector Line when Divergence Playbook is active */}
+            {resolvedStrategyKey === "divergence" && stock.structure?.divergences && stock.structure.divergences.length > 0 && chartRef.current && candleRef.current && (() => {
+              const ts = chartRef.current!.timeScale();
+              const cs = candleRef.current!;
+              const div = stock.structure.divergences[stock.structure.divergences.length - 1];
+              const x1 = ts.logicalToCoordinate(div.idx1 as Logical);
+              const y1 = cs.priceToCoordinate(div.price1);
+              const x2 = ts.logicalToCoordinate(div.idx2 as Logical);
+              const y2 = cs.priceToCoordinate(div.price2);
+              if (x1 === null || y1 === null || x2 === null || y2 === null) return null;
+              const col = div.kind === "bullish" ? (theme === "dark" ? "#55BD91" : "#16805A") : (theme === "dark" ? "#F07878" : "#C64040");
+              const lbl = `${div.kind === "bullish" ? "Bull" : "Bear"} ${div.indicator.toUpperCase()} Div`;
+              return (
+                <g className="tv-auto-div-layer" style={{ pointerEvents: "none" }}>
+                  <line x1={x1} y1={y1} x2={x2} y2={y2} stroke={col} strokeWidth={2} strokeDasharray="5 3" />
+                  <circle cx={x1} cy={y1} r={3.8} fill={col} stroke={theme === "dark" ? "#191919" : "#FFFFFF"} strokeWidth={1.2} />
+                  <circle cx={x2} cy={y2} r={4.2} fill={col} stroke={theme === "dark" ? "#191919" : "#FFFFFF"} strokeWidth={1.2} />
+                  <text x={(x1 + x2) / 2} y={Math.min(y1, y2) - 8} textAnchor="middle" fill={col} fontSize={10} fontWeight={600} fontFamily="Inter, system-ui, sans-serif">
+                    {lbl}
+                  </text>
+                </g>
+              );
+            })()}
+
             {/* Interactive Evidence & Scenario Overlay (Always active, zero-reinit!) */}
             {(showAnalysisOverlays || hoveredEvidenceId || lockedEvidenceId || activeScenario) && (
               <ChartEvidenceLayer
@@ -2711,6 +3412,11 @@ export function StockTerminalChart({
               <>
                 <div className="tv-hud-row">
                   <span className="tv-hud-date mono">{dtStr}</span>
+                  {candleStyle === "heikin_ashi" && (
+                    <span className="ia-tag is-scenario" style={{ fontSize: 10, padding: "0 4px" }} title="Heikin Ashi visual mode — indicators use real OHLC">
+                      HA
+                    </span>
+                  )}
                   <span className="tv-hud-label">Open</span>
                   <span className={`tv-hud-val mono ${barCls}`}>{fmtPrice(op)}</span>
                   <span className="tv-hud-label">High</span>
@@ -2738,11 +3444,11 @@ export function StockTerminalChart({
                       <>
                         <span className="tv-hud-label">EMA(200)</span>
                         <span className="tv-hud-val mono" style={{ color: EMA_COLORS.ema_200 }}>{fmtPrice(o.ema_200[idx])}</span>
-                        {o.rsi_14[idx] !== null && (
+                        {rsiValues[idx] !== null && (
                           <>
-                            <span className="tv-hud-label" style={{ marginLeft: 4 }}>RSI(14)</span>
+                            <span className="tv-hud-label" style={{ marginLeft: 4 }}>RSI({rsiPrefs.period})</span>
                             <span className="tv-hud-val mono" style={{ color: theme === "dark" ? "#C084FC" : "#7C3AED" }}>
-                              {o.rsi_14[idx]!.toFixed(1)}
+                              {rsiValues[idx]!.toFixed(1)}
                             </span>
                           </>
                         )}
@@ -2802,13 +3508,92 @@ export function StockTerminalChart({
 
           {/* Optional Lower Pane Live HUD */}
           {effLowerMode !== "off" && (
-            <div className="tv-pane-hud" style={{ top: paneTops.momTop }} aria-hidden="true">
+            <div className="tv-pane-hud" style={{ top: paneTops.momTop, pointerEvents: effLowerMode === "rsi" ? "auto" : "none" }} ref={effLowerMode === "rsi" ? rsiPopoverRef : undefined}>
               {effLowerMode === "rsi" && (
                 <>
-                  <span className="tv-hud-label">RSI(14)</span>
+                  <span className="tv-hud-label">RSI({rsiPrefs.period})</span>
                   <span className="tv-hud-val mono" style={{ color: theme === "dark" ? "#C084FC" : "#7C3AED" }}>
-                    {fmtPrice(o.rsi_14[idx])}
+                    {fmtPrice(rsiValues[idx])}
                   </span>
+                  <button
+                    type="button"
+                    className="tv-icon-btn"
+                    style={{ width: 18, height: 18, marginLeft: 4 }}
+                    title="RSI settings (length, overbought, oversold)"
+                    aria-label="RSI settings"
+                    aria-expanded={rsiPopoverOpen}
+                    onClick={() => setRsiPopoverOpen((v) => !v)}
+                  >
+                    <Settings2 size={11} aria-hidden="true" />
+                  </button>
+                  {rsiPopoverOpen && (
+                    <div
+                      className="tv-tf-popover"
+                      role="dialog"
+                      aria-label="RSI settings"
+                      style={{ bottom: 22, top: "auto", left: 0, right: "auto", minWidth: 210, padding: 10, zIndex: 30 }}
+                    >
+                      <div className="tv-ind-title" style={{ marginBottom: 6 }}>RSI Settings</div>
+                      <div style={{ display: "flex", gap: 4, marginBottom: 6, flexWrap: "wrap" }}>
+                        {[6, 7, 14, 21].map((p) => (
+                          <button
+                            key={p}
+                            type="button"
+                            className="tv-ind-chip"
+                            aria-pressed={rsiPrefs.period === p}
+                            onClick={() => setRsiPrefs((prev) => ({ ...prev, period: p }))}
+                          >
+                            {p}
+                          </button>
+                        ))}
+                        <button
+                          type="button"
+                          className="tv-ind-chip"
+                          onClick={() => setRsiPrefs({ period: 14, ob: 70, os: 30 })}
+                        >
+                          Reset
+                        </button>
+                      </div>
+                      <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: 6 }}>
+                        <label style={{ fontSize: 10.5, color: "var(--text-secondary)", display: "flex", flexDirection: "column", gap: 2 }}>
+                          <span>Length</span>
+                          <input
+                            className="input tabular"
+                            type="number"
+                            min={2}
+                            max={50}
+                            value={rsiPrefs.period}
+                            onChange={(e) => setRsiPrefs((prev) => ({ ...prev, period: Math.max(2, Math.min(50, Math.round(Number(e.target.value) || 14))) }))}
+                            style={{ padding: "3px 5px", fontSize: 12 }}
+                          />
+                        </label>
+                        <label style={{ fontSize: 10.5, color: "var(--text-secondary)", display: "flex", flexDirection: "column", gap: 2 }}>
+                          <span>OB</span>
+                          <input
+                            className="input tabular"
+                            type="number"
+                            min={55}
+                            max={95}
+                            value={rsiPrefs.ob}
+                            onChange={(e) => setRsiPrefs((prev) => ({ ...prev, ob: Math.max(55, Math.min(95, Math.round(Number(e.target.value) || 70))) }))}
+                            style={{ padding: "3px 5px", fontSize: 12 }}
+                          />
+                        </label>
+                        <label style={{ fontSize: 10.5, color: "var(--text-secondary)", display: "flex", flexDirection: "column", gap: 2 }}>
+                          <span>OS</span>
+                          <input
+                            className="input tabular"
+                            type="number"
+                            min={5}
+                            max={45}
+                            value={rsiPrefs.os}
+                            onChange={(e) => setRsiPrefs((prev) => ({ ...prev, os: Math.max(5, Math.min(45, Math.round(Number(e.target.value) || 30))) }))}
+                            style={{ padding: "3px 5px", fontSize: 12 }}
+                          />
+                        </label>
+                      </div>
+                    </div>
+                  )}
                 </>
               )}
               {effLowerMode === "macd" && (

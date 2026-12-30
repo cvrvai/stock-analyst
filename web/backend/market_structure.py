@@ -15,6 +15,19 @@ from zoneinfo import ZoneInfo
 import numpy as np
 import pandas as pd
 
+try:
+    from indicators import (
+        compute_heikin_ashi,
+        detect_candlestick_patterns,
+        detect_divergences,
+        detect_fair_value_gaps,
+    )
+except Exception:  # pragma: no cover - safe standalone fallback
+    compute_heikin_ashi = None
+    detect_fair_value_gaps = None
+    detect_divergences = None
+    detect_candlestick_patterns = None
+
 ET_TZ = ZoneInfo("America/New_York")
 KH_TZ = ZoneInfo("Asia/Phnom_Penh")
 
@@ -113,6 +126,9 @@ def compute_market_structure(ind_df: pd.DataFrame, timeframe: str = "1D", lookba
             "major_support": None,
             "pdh": None,
             "pdl": None,
+            "fair_value_gaps": [],
+            "divergences": [],
+            "candlestick_patterns": [],
         }
 
     intraday = timeframe.upper() in ("1M", "5M", "15M", "30M", "1H", "4H")
@@ -291,6 +307,10 @@ def compute_market_structure(ind_df: pd.DataFrame, timeframe: str = "1D", lookba
                 })
         spikes = spikes[-5:]
 
+    fvgs = detect_fair_value_gaps(ind_df) if detect_fair_value_gaps else []
+    divergences = detect_divergences(ind_df) if detect_divergences else []
+    candle_patterns = detect_candlestick_patterns(ind_df) if detect_candlestick_patterns else []
+
     return {
         "structure_regime": regime,
         "swings": swings[-18:],
@@ -305,6 +325,9 @@ def compute_market_structure(ind_df: pd.DataFrame, timeframe: str = "1D", lookba
         "major_support": round(float(maj_sup), 2),
         "pdh": pdh,
         "pdl": pdl,
+        "fair_value_gaps": fvgs,
+        "divergences": divergences,
+        "candlestick_patterns": candle_patterns,
     }
 
 
@@ -603,4 +626,283 @@ def score_setup_v2(
         "setup_status_tone": tone,
         "data_quality": data_quality,
         "disclaimer": "Heuristic setup quality score (0-100), not a win probability.",
+    }
+
+
+def compute_strategy_automation(
+    ind_df: pd.DataFrame,
+    structure: dict[str, Any],
+    ema_info: dict[str, Any] | None = None,
+    patterns: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Deterministically score 6 chart strategy playbooks from verified signals.
+
+    Unifies all implemented strategies (SMC/FVG/BOS/CHoCH/S&D, Breakout/Range/Volume,
+    EMA Trend/Fib/VWAP, Divergence/RSI/MACD, Reversal/BB/StochRSI/Candles, Heikin Ashi Trend)
+    so the chart and scheduled automations can automatically apply the best-fit setup.
+    """
+    if ind_df.empty or len(ind_df) < 15:
+        return {
+            "recommended_key": "smc",
+            "recommended_name": "Smart Money (SMC)",
+            "reason": "Insufficient bars to score strategies; defaulting to structure view.",
+            "playbooks": [],
+        }
+
+    last = ind_df.iloc[-1]
+    close = float(last["Close"]) if pd.notna(last.get("Close")) else 0.0
+    rsi = float(last["rsi_14"]) if pd.notna(last.get("rsi_14")) else None
+    adx = float(last["adx_14"]) if pd.notna(last.get("adx_14")) else None
+    rvol = float(last["rvol_20"]) if pd.notna(last.get("rvol_20")) else None
+    macd_h = float(last["macd_hist"]) if pd.notna(last.get("macd_hist")) else None
+    bb_up = float(last["bb_upper"]) if pd.notna(last.get("bb_upper")) else None
+    bb_lo = float(last["bb_lower"]) if pd.notna(last.get("bb_lower")) else None
+
+    ema_info = ema_info or {}
+    patterns = patterns or {}
+    ema_al = str(ema_info.get("alignment") or "mixed")
+    pat_names = [str(p) for p in (patterns.get("detected_pattern_names") or [])]
+
+    fvgs = [g for g in (structure.get("fair_value_gaps") or []) if g.get("status") != "mitigated"]
+    bos_choch = structure.get("bos_choch") or []
+    choch_recent = [e for e in bos_choch[-4:] if e.get("type") == "CHoCH"]
+    supplies = structure.get("supply_zones") or []
+    demands = structure.get("demand_zones") or []
+    swings = structure.get("swings") or []
+    divs = structure.get("divergences") or []
+    candles = structure.get("candlestick_patterns") or []
+    cons = structure.get("consolidation_zone")
+    spikes = structure.get("volume_spikes") or []
+    imm_res = structure.get("immediate_resistance")
+    imm_sup = structure.get("immediate_support")
+
+    def _bias_from_dir(val: int) -> str:
+        return "Bullish" if val > 0 else "Bearish" if val < 0 else "Neutral"
+
+    # 1. Smart Money (SMC): FVG + BOS/CHoCH + Supply/Demand + Swings
+    smc_sigs: list[str] = []
+    smc_score = 18
+    smc_dir = 0
+    if fvgs:
+        smc_sigs.append(f"{len(fvgs)} active FVG{'s' if len(fvgs) != 1 else ''}")
+        smc_score += min(32, 16 + len(fvgs) * 6)
+        smc_dir += 1 if fvgs[-1].get("kind") == "bullish" else -1
+    if bos_choch:
+        ev = bos_choch[-1]
+        smc_sigs.append(f"Recent {ev.get('type')} ({ev.get('direction')})")
+        smc_score += 24
+        smc_dir += 1 if ev.get("direction") == "bullish" else -1
+    if supplies or demands:
+        smc_sigs.append(f"{len(supplies)} supply / {len(demands)} support zones")
+        smc_score += 18
+    if len(swings) >= 4:
+        smc_sigs.append(f"Structure: {structure.get('structure_regime', 'Mixed')}")
+        smc_score += 10
+
+    # 2. Breakout & Range: Consolidation + RVOL/Spikes + Proximity to S/R + Breakout Patterns
+    brk_sigs: list[str] = []
+    brk_score = 15
+    brk_dir = 0
+    if cons:
+        brk_sigs.append(f"Consolidation range {cons.get('range_pct')}%")
+        brk_score += 28
+    brk_pats = [p for p in pat_names if any(k in p.lower() for k in ("flag", "vcp", "triangle", "cup", "breakout", "consolid"))]
+    if brk_pats:
+        brk_sigs.append(brk_pats[0])
+        brk_score += 25
+        brk_dir += 1
+    if imm_res and close > 0 and abs(imm_res - close) / close <= 0.04:
+        brk_sigs.append(f"Near resistance (${imm_res:.2f})")
+        brk_score += 18
+        brk_dir += 1
+    elif imm_sup and close > 0 and abs(close - imm_sup) / close <= 0.04:
+        brk_sigs.append(f"Near support (${imm_sup:.2f})")
+        brk_score += 16
+        brk_dir -= 1
+    if (rvol is not None and rvol >= 1.2) or spikes:
+        brk_sigs.append(f"RVOL {rvol:.2f}x" if rvol is not None else f"{len(spikes)} volume spikes")
+        brk_score += 18
+
+    # 3. Trend Pullback & Fib: EMA alignment + ADX + Pullback/Retest + Swing range
+    tf_sigs: list[str] = []
+    tf_score = 14
+    tf_dir = 0
+    if ema_al in ("bullish_aligned", "bearish_aligned"):
+        tf_sigs.append(ema_al.replace("_", " ").title())
+        tf_score += 32
+        tf_dir = 1 if ema_al == "bullish_aligned" else -1
+    if adx is not None and adx >= 22:
+        tf_sigs.append(f"ADX {adx:.1f} trend strength")
+        tf_score += 22
+    if ema_info.get("pullback_retest_ema20") or ema_info.get("pullback_retest_ema50"):
+        tf_sigs.append("EMA pullback/retest active")
+        tf_score += 22
+    if len(swings) >= 2:
+        tf_sigs.append("Swing Fib range available")
+        tf_score += 10
+
+    # 4. Momentum & Divergence: Verified RSI/MACD divergences + extreme RSI + candles
+    div_sigs: list[str] = []
+    div_score = 10
+    div_dir = 0
+    div_panel = "rsi"
+    if divs:
+        latest_div = divs[-1]
+        div_sigs.append(f"{latest_div.get('kind', '').title()} {str(latest_div.get('indicator', 'rsi')).upper()} divergence")
+        div_score += 46
+        div_dir = 1 if latest_div.get("kind") == "bullish" else -1
+        div_panel = str(latest_div.get("indicator") or "rsi")
+    if rsi is not None and (rsi <= 35 or rsi >= 65):
+        div_sigs.append(f"RSI(14) at {rsi:.1f}")
+        div_score += 22
+        if div_dir == 0:
+            div_dir = 1 if rsi <= 35 else -1
+    if candles:
+        div_sigs.append(f"Recent {candles[-1].get('name')}")
+        div_score += 14
+
+    # 5. Reversal & Exhaustion: Double top/bottom + CHoCH + BB touch + reversal candles
+    rev_sigs: list[str] = []
+    rev_score = 10
+    rev_dir = 0
+    rev_pats = [p for p in pat_names if "double" in p.lower() or "head" in p.lower() or "reversal" in p.lower()]
+    if rev_pats:
+        rev_sigs.append(rev_pats[0])
+        rev_score += 28
+    if choch_recent:
+        ev = choch_recent[-1]
+        rev_sigs.append(f"CHoCH ({ev.get('direction')})")
+        rev_score += 26
+        rev_dir += 1 if ev.get("direction") == "bullish" else -1
+    if bb_up and bb_lo and close > 0:
+        if close <= bb_lo * 1.015:
+            rev_sigs.append("Testing lower Bollinger Band")
+            rev_score += 20
+            rev_dir += 1
+        elif close >= bb_up * 0.985:
+            rev_sigs.append("Testing upper Bollinger Band")
+            rev_score += 20
+            rev_dir -= 1
+    rev_candles = [c for c in candles if c.get("name") in ("Hammer", "Shooting Star", "Bullish Engulfing", "Bearish Engulfing")]
+    if rev_candles:
+        c = rev_candles[-1]
+        rev_sigs.append(str(c.get("name")))
+        rev_score += 18
+        rev_dir += 1 if c.get("bias") == "bullish" else -1
+
+    # 6. Heikin Ashi Trend: consecutive HA bars + EMA alignment + MACD hist
+    ha_sigs: list[str] = []
+    ha_score = 12
+    ha_dir = 0
+    ha_streak = 0
+    ha_is_green = False
+    if compute_heikin_ashi is not None:
+        try:
+            ha_df = compute_heikin_ashi(ind_df.tail(25))
+            if len(ha_df) >= 3:
+                ha_o = ha_df["Open"].to_numpy(dtype=float)
+                ha_c = ha_df["Close"].to_numpy(dtype=float)
+                ha_is_green = ha_c[-1] >= ha_o[-1]
+                for idx in range(len(ha_df) - 1, -1, -1):
+                    g = ha_c[idx] >= ha_o[idx]
+                    if g == ha_is_green:
+                        ha_streak += 1
+                    else:
+                        break
+        except Exception:
+            ha_streak = 0
+    if ha_streak >= 3:
+        ha_sigs.append(f"{ha_streak} {'bullish' if ha_is_green else 'bearish'} HA bars")
+        ha_score += min(34, 14 + ha_streak * 4)
+        ha_dir += 1 if ha_is_green else -1
+    if macd_h is not None and abs(macd_h) > 0:
+        ha_sigs.append(f"MACD hist {'+' if macd_h > 0 else ''}{macd_h:.3f}")
+        ha_score += 18
+        ha_dir += 1 if macd_h > 0 else -1
+    if ema_al in ("bullish_aligned", "bearish_aligned"):
+        ha_sigs.append("EMA stack supports trend")
+        ha_score += 18
+
+    playbooks = [
+        {
+            "key": "smc",
+            "name": "Smart Money (SMC)",
+            "short_name": "SMC",
+            "signal_count": len(smc_sigs),
+            "match_score": min(100, smc_score),
+            "active": len(smc_sigs) >= 2,
+            "bias": _bias_from_dir(smc_dir),
+            "signals": smc_sigs[:3],
+            "layers": ["EMA 20/50/200", "BOS/CHoCH", "FVG", "Supply/Support", "Setup Box"],
+            "lower_panel": "off",
+        },
+        {
+            "key": "breakout",
+            "name": "Breakout & Range",
+            "short_name": "Breakout",
+            "signal_count": len(brk_sigs),
+            "match_score": min(100, brk_score),
+            "active": len(brk_sigs) >= 2,
+            "bias": _bias_from_dir(brk_dir),
+            "signals": brk_sigs[:3],
+            "layers": ["EMA 20/50/200", "S/R", "Trendlines", "Vol Profile", "Setup Box"],
+            "lower_panel": "off",
+        },
+        {
+            "key": "trend_fib",
+            "name": "Trend Pullback & Fib",
+            "short_name": "Trend/Fib",
+            "signal_count": len(tf_sigs),
+            "match_score": min(100, tf_score),
+            "active": len(tf_sigs) >= 2,
+            "bias": _bias_from_dir(tf_dir),
+            "signals": tf_sigs[:3],
+            "layers": ["EMA 20/50/200", "Auto Fib", "VWAP", "Setup Box", "ADX"],
+            "lower_panel": "adx",
+        },
+        {
+            "key": "divergence",
+            "name": "Momentum & Divergence",
+            "short_name": "Divergence",
+            "signal_count": len(div_sigs),
+            "match_score": min(100, div_score),
+            "active": len(div_sigs) >= 1 and bool(divs or (rsi is not None and (rsi <= 35 or rsi >= 65))),
+            "bias": _bias_from_dir(div_dir),
+            "signals": div_sigs[:3],
+            "layers": ["EMA 20/50", "Candles", "Divergence", div_panel.upper()],
+            "lower_panel": div_panel,
+        },
+        {
+            "key": "reversal",
+            "name": "Reversal & Exhaustion",
+            "short_name": "Reversal",
+            "signal_count": len(rev_sigs),
+            "match_score": min(100, rev_score),
+            "active": len(rev_sigs) >= 2,
+            "bias": _bias_from_dir(rev_dir),
+            "signals": rev_sigs[:3],
+            "layers": ["Bollinger", "Candles", "S/R", "Setup Box", "Stoch RSI"],
+            "lower_panel": "stoch_rsi",
+        },
+        {
+            "key": "heikin_trend",
+            "name": "Heikin Ashi Trend",
+            "short_name": "HA Trend",
+            "signal_count": len(ha_sigs),
+            "match_score": min(100, ha_score),
+            "active": ha_streak >= 3,
+            "bias": _bias_from_dir(ha_dir),
+            "signals": ha_sigs[:3],
+            "layers": ["Heikin Ashi", "EMA 20/50/200", "Trendlines", "MACD"],
+            "lower_panel": "macd",
+        },
+    ]
+
+    best = max(playbooks, key=lambda p: (p["match_score"], p["signal_count"]))
+    reason_parts = best["signals"][:2] if best["signals"] else ["Balanced default structure"]
+    return {
+        "recommended_key": best["key"],
+        "recommended_name": best["name"],
+        "reason": f"Best fit ({best['match_score']}/100): {' · '.join(reason_parts)}",
+        "playbooks": playbooks,
     }

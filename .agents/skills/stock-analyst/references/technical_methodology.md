@@ -55,3 +55,10 @@ Formula: `EMA_t = Close_t * alpha + EMA_{t-1} * (1 - alpha)`, where `alpha = 2 /
 - `1D`: **Primary** analysis, screening, and forecasting timeframe.
 - `4H`: Breakout confirmation (deterministically aggregated from `1H` regular trading hours `09:30–13:30 ET` and `13:30–16:00 ET`; shorter afternoon bar is explicitly disclosed).
 - `1H`: Entry timing and short-term momentum (note: `yfinance` caps `1H` history to ~730 days).
+
+
+## 5. Additional Deterministic Price-Action Tools (Added from Data Trader Framework)
+- **Fair Value Gaps (FVG)**: 3-candle imbalance (`Low[i+1] > High[i-1]` bullish; `High[i+1] < Low[i-1]` bearish; minimum width `0.25%`). Fill status tracked forward strictly across subsequent candles as `unfilled`, `partially_filled`, or `mitigated`.
+- **RSI / MACD Divergence**: Backward-confirmed swing pivots (`pivot_lb=3`). Bullish when price makes a lower low (`< -0.3%`) while RSI(14) rises (`> +1.5`) or MACD histogram turns up; bearish on higher high (`> +0.3%`) with falling RSI (`< -1.5`) or weakening histogram.
+- **Candlestick Patterns**: Deterministic rules for **Bullish/Bearish Engulfing**, **Hammer**, **Shooting Star**, and **Inside Bar**, gated by ATR significance and 10-bar range location.
+- **Heikin Ashi (Visual Mode Only)**: `HA_Close = (O+H+L+C)/4`, `HA_Open[i] = (HA_Open[i-1]+HA_Close[i-1])/2`. Used exclusively for optional chart noise smoothing — all indicators, S/R levels, and forecasts remain anchored strictly to real OHLC prices.

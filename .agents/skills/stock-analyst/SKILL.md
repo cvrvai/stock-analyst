@@ -48,9 +48,10 @@ or modify historical prediction records after observing market outcomes.
 ## Reference Documentation (Progressive Disclosure)
 
 Read only what is needed for the current task:
-- [technical_methodology.md](./references/technical_methodology.md) — EMA rules,
-  momentum/volatility/volume formulas, multi-timeframe alignment, and chart
-  pattern criteria.
+  - [technical_methodology.md](./references/technical_methodology.md) — EMA rules,
+  momentum/volatility/volume formulas, Fair Value Gaps (FVG), RSI/MACD
+  divergence, candlestick patterns, Heikin Ashi, multi-timeframe alignment, and
+  chart pattern criteria.
 - [scoring_methodology.md](./references/scoring_methodology.md) — 0–100
   configurable scoring weights, score vs. calibrated probability separation,
   and transparent filter explanations.

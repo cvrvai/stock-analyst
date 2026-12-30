@@ -428,6 +428,108 @@ export function buildAnalysisEvidence(
     });
   }
 
+  // Fair Value Gaps (FVG) from verified 3-candle imbalances
+  const activeFvg = (st?.fair_value_gaps || []).find((g) => g.status !== "mitigated") || st?.fair_value_gaps?.[0];
+  if (aligned && activeFvg) {
+    out.push({
+      id: `${symbol}:${timeframe}:fvg`,
+      orderLabel: nextOrder(),
+      title: `${activeFvg.kind === "bullish" ? "Bullish" : "Bearish"} Fair Value Gap`,
+      symbol,
+      timeframe,
+      asOf,
+      source: "quantitative",
+      category: "fvg",
+      observation: `${activeFvg.status === "unfilled" ? "Unfilled" : activeFvg.status === "partially_filled" ? "Partially filled" : "Mitigated"} ${activeFvg.kind} FVG between ${fmtUsd(activeFvg.bottom)} and ${fmtUsd(activeFvg.top)} (${activeFvg.gap_pct}% width) formed around ${activeFvg.date}.`,
+      evidence: `3-candle price imbalance where ${activeFvg.kind === "bullish" ? "bar[i+1] low stayed above bar[i-1] high" : "bar[i+1] high stayed below bar[i-1] low"}.`,
+      interpretation:
+        activeFvg.status === "mitigated"
+          ? "Gap has already been filled; monitor for fresh structure."
+          : `Unfilled imbalances often act as ${activeFvg.kind === "bullish" ? "support / demand" : "resistance / supply"} magnets if price retests the zone.`,
+      invalidation: `Decisive close ${activeFvg.kind === "bullish" ? `below ${fmtUsd(activeFvg.bottom)}` : `above ${fmtUsd(activeFvg.top)}`} mitigates the FVG.`,
+      calculation: "Bullish FVG: Low[i+1] > High[i-1]; Bearish FVG: High[i+1] < Low[i-1]; minimum gap width 0.25% of close.",
+      actionLabel: "Show FVG zone",
+      status: activeFvg.status === "mitigated" ? "interpreted" : "observed",
+      chartAvailable: true,
+      chartReferences: {
+        startIdx: activeFvg.idx,
+        endIdx: lastIdx,
+        upperPrice: activeFvg.top,
+        lowerPrice: activeFvg.bottom,
+        label: `${activeFvg.kind === "bullish" ? "Bull" : "Bear"} FVG ${fmtUsd(activeFvg.bottom)}–${fmtUsd(activeFvg.top)}`,
+      },
+    });
+  }
+
+  // RSI / MACD Divergences from backward-confirmed swing pivots
+  const latestDiv = st?.divergences?.length ? st.divergences[st.divergences.length - 1] : null;
+  if (aligned && latestDiv) {
+    out.push({
+      id: `${symbol}:${timeframe}:divergence`,
+      orderLabel: nextOrder(),
+      title: `${latestDiv.kind === "bullish" ? "Bullish" : "Bearish"} ${latestDiv.indicator.toUpperCase()} divergence`,
+      symbol,
+      timeframe,
+      asOf,
+      source: "quantitative",
+      category: "divergence",
+      observation: `${latestDiv.summary} (${latestDiv.date1} to ${latestDiv.date2}).`,
+      evidence: `Confirmed pivot ${latestDiv.kind === "bullish" ? "lows" : "highs"}: ${fmtUsd(latestDiv.price1)} (${latestDiv.osc1}) vs ${fmtUsd(latestDiv.price2)} (${latestDiv.osc2}).`,
+      interpretation: `Momentum disagreed with price direction, which can warn of ${latestDiv.kind === "bullish" ? "easing downside pressure" : "fading upside momentum"} — confirmation still requires structure break.`,
+      invalidation: `Price breaking back beyond ${fmtUsd(latestDiv.price2)} with confirming ${latestDiv.indicator.toUpperCase()} momentum.`,
+      calculation: "Compares backward-confirmed swing pivots (pivot_lb=3) in price vs RSI(14) or MACD histogram.",
+      actionLabel: `Inspect ${latestDiv.indicator.toUpperCase()} divergence`,
+      status: "interpreted",
+      chartAvailable: true,
+      chartReferences: {
+        startIdx: latestDiv.idx1,
+        endIdx: latestDiv.idx2,
+        indicator: latestDiv.indicator,
+        divergenceLine: {
+          idx1: latestDiv.idx1,
+          price1: latestDiv.price1,
+          idx2: latestDiv.idx2,
+          price2: latestDiv.price2,
+          indicator: latestDiv.indicator,
+          kind: latestDiv.kind,
+        },
+        label: `${latestDiv.kind === "bullish" ? "Bull" : "Bear"} ${latestDiv.indicator.toUpperCase()} Div`,
+      },
+    });
+  }
+
+  // Latest rule-based Candlestick Pattern (Engulfing, Hammer, Shooting Star, Inside Bar)
+  const latestCandle = st?.candlestick_patterns?.length
+    ? st.candlestick_patterns[st.candlestick_patterns.length - 1]
+    : null;
+  if (aligned && latestCandle && !patNames.length) {
+    out.push({
+      id: `${symbol}:${timeframe}:candle_pattern`,
+      orderLabel: nextOrder(),
+      title: `Candlestick: ${latestCandle.name}`,
+      symbol,
+      timeframe,
+      asOf,
+      source: "quantitative",
+      category: "candlestick",
+      observation: `${latestCandle.name} (${latestCandle.bias}) detected on ${latestCandle.date}: ${latestCandle.description}`,
+      evidence: `Anchored at ${fmtUsd(latestCandle.price)} on bar ${latestCandle.date}.`,
+      interpretation: "Single- or two-bar candlestick signals carry more weight near major support, resistance, or FVG zones.",
+      invalidation: `Close beyond the pattern bar's opposite extreme.`,
+      calculation: "ATR-normalized body/wick rules (Engulfing, Hammer, Shooting Star, Inside Bar).",
+      actionLabel: "Show candle pattern",
+      status: "observed",
+      chartAvailable: true,
+      chartReferences: {
+        startIdx: Math.max(0, latestCandle.idx - 2),
+        endIdx: Math.min(lastIdx, latestCandle.idx + 1),
+        candleIndices: [latestCandle.idx],
+        price: latestCandle.price,
+        label: latestCandle.name,
+      },
+    });
+  }
+
   // Append genuine Gemini interpretation rows when available (clearly separated & never faked onto candles!)
   if (geminiLatest?.has_research && geminiLatest.report) {
     const rep = geminiLatest.report;

@@ -54,6 +54,7 @@ from market_data import (  # noqa: E402
 )
 from .market_structure import (  # noqa: E402
     compute_market_structure,
+    compute_strategy_automation,
     compute_volume_profile,
     get_market_session_status,
 )
@@ -642,6 +643,7 @@ def get_stock_terminal_data(
         view["anchored_vwap"] = np.nan
 
     structure = compute_market_structure(view, timeframe=tf)
+    strategy_automation = compute_strategy_automation(view, structure, ema_info=ema_info, patterns=patterns)
     volume_profile = compute_volume_profile(view, bins=20)
     market_session = get_market_session_status()
 
@@ -797,6 +799,7 @@ def get_stock_terminal_data(
             "limitations": data_lims,
             "market_session": market_session,
             "structure": structure,
+            "strategy_automation": strategy_automation,
             "volume_profile": volume_profile,
             "ohlcv": ohlcv,
             "ema_info": ema_info,

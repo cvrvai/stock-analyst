@@ -743,3 +743,303 @@ def analyze_multi_timeframe(frames: dict[str, pd.DataFrame], limitations: dict[s
         "available_count": total_votes,
         "timeframes": summaries,
     }
+
+
+# ---------------------------------------------------------------------------
+# Data Trader additions: Fair Value Gaps, Divergences, Candlestick Patterns & Heikin Ashi
+# All detectors are strictly deterministic and backward-looking (non-repainting).
+# ---------------------------------------------------------------------------
+
+def detect_fair_value_gaps(
+    ind_df: pd.DataFrame,
+    lookback: int = 120,
+    min_gap_pct: float = 0.0025,
+    max_zones: int = 6,
+) -> list[dict[str, Any]]:
+    """Detect 3-candle Fair Value Gaps (FVG) and classify fill status.
+
+    - Bullish FVG: Low[i+1] > High[i-1] (gap bottom = High[i-1], top = Low[i+1])
+    - Bearish FVG: High[i+1] < Low[i-1] (gap bottom = High[i+1], top = Low[i-1])
+    """
+    if ind_df.empty or len(ind_df) < 5:
+        return []
+    n = len(ind_df)
+    highs = ind_df["High"].to_numpy(dtype=float)
+    lows = ind_df["Low"].to_numpy(dtype=float)
+    closes = ind_df["Close"].to_numpy(dtype=float)
+    idx_labels = [
+        x.strftime("%Y-%m-%d %H:%M") if hasattr(x, "hour") and (x.hour or x.minute) else str(x)[:10]
+        for x in ind_df.index
+    ]
+
+    start = max(1, n - lookback)
+    zones: list[dict[str, Any]] = []
+    for i in range(start, n - 1):
+        c_mid = closes[i]
+        if not np.isfinite(c_mid) or c_mid <= 0:
+            continue
+        bull_gap = lows[i + 1] - highs[i - 1]
+        bear_gap = lows[i - 1] - highs[i + 1]
+
+        if bull_gap > 0 and (bull_gap / c_mid) >= min_gap_pct:
+            bottom, top = float(highs[i - 1]), float(lows[i + 1])
+            status = "unfilled"
+            for j in range(i + 2, n):
+                if lows[j] <= bottom:
+                    status = "mitigated"
+                    break
+                if lows[j] < top:
+                    status = "partially_filled"
+            zones.append({
+                "kind": "bullish",
+                "idx": int(i),
+                "date": idx_labels[i],
+                "bottom": round(bottom, 2),
+                "top": round(top, 2),
+                "gap_pct": round(float(bull_gap / c_mid * 100.0), 2),
+                "status": status,
+            })
+        elif bear_gap > 0 and (bear_gap / c_mid) >= min_gap_pct:
+            bottom, top = float(highs[i + 1]), float(lows[i - 1])
+            status = "unfilled"
+            for j in range(i + 2, n):
+                if highs[j] >= top:
+                    status = "mitigated"
+                    break
+                if highs[j] > bottom:
+                    status = "partially_filled"
+            zones.append({
+                "kind": "bearish",
+                "idx": int(i),
+                "date": idx_labels[i],
+                "bottom": round(bottom, 2),
+                "top": round(top, 2),
+                "gap_pct": round(float(bear_gap / c_mid * 100.0), 2),
+                "status": status,
+            })
+
+    # Prioritize active (unfilled / partially_filled) gaps, then most recent
+    zones.sort(key=lambda z: (0 if z["status"] == "unfilled" else (1 if z["status"] == "partially_filled" else 2), -z["idx"]))
+    return sorted(zones[:max_zones], key=lambda z: z["idx"])
+
+
+def detect_divergences(
+    ind_df: pd.DataFrame,
+    lookback: int = 90,
+    pivot_lb: int = 3,
+    max_signals: int = 4,
+) -> list[dict[str, Any]]:
+    """Detect non-repainting RSI(14) and MACD-hist swing divergences."""
+    if ind_df.empty or len(ind_df) < max(20, pivot_lb * 4):
+        return []
+    n = len(ind_df)
+    highs = ind_df["High"].to_numpy(dtype=float)
+    lows = ind_df["Low"].to_numpy(dtype=float)
+    rsi = ind_df["rsi_14"].to_numpy(dtype=float) if "rsi_14" in ind_df.columns else compute_rsi(ind_df["Close"].astype(float), 14).to_numpy(dtype=float)
+    macd_h = ind_df["macd_hist"].to_numpy(dtype=float) if "macd_hist" in ind_df.columns else np.full(n, np.nan)
+    idx_labels = [
+        x.strftime("%Y-%m-%d %H:%M") if hasattr(x, "hour") and (x.hour or x.minute) else str(x)[:10]
+        for x in ind_df.index
+    ]
+
+    p_highs: list[int] = []
+    p_lows: list[int] = []
+    start = max(pivot_lb, n - lookback)
+    for i in range(start, n - pivot_lb):
+        wh = highs[i - pivot_lb : i + pivot_lb + 1]
+        wl = lows[i - pivot_lb : i + pivot_lb + 1]
+        if np.isfinite(highs[i]) and highs[i] == np.max(wh) and np.sum(wh == highs[i]) == 1:
+            p_highs.append(i)
+        if np.isfinite(lows[i]) and lows[i] == np.min(wl) and np.sum(wl == lows[i]) == 1:
+            p_lows.append(i)
+
+    signals: list[dict[str, Any]] = []
+    # Bullish divergences on consecutive swing lows
+    for k in range(1, len(p_lows)):
+        i1, i2 = p_lows[k - 1], p_lows[k]
+        if i2 - i1 < 4:
+            continue
+        p1, p2 = float(lows[i1]), float(lows[i2])
+        if p2 < p1 * 0.997:
+            if np.isfinite(rsi[i1]) and np.isfinite(rsi[i2]) and rsi[i2] > rsi[i1] + 1.5:
+                signals.append({
+                    "kind": "bullish",
+                    "indicator": "rsi",
+                    "idx1": int(i1),
+                    "idx2": int(i2),
+                    "date1": idx_labels[i1],
+                    "date2": idx_labels[i2],
+                    "price1": round(p1, 2),
+                    "price2": round(p2, 2),
+                    "osc1": round(float(rsi[i1]), 1),
+                    "osc2": round(float(rsi[i2]), 1),
+                    "summary": f"Price lower low (${p1:.2f} → ${p2:.2f}) while RSI(14) rose ({rsi[i1]:.1f} → {rsi[i2]:.1f})",
+                })
+            elif np.isfinite(macd_h[i1]) and np.isfinite(macd_h[i2]) and macd_h[i1] < 0 and macd_h[i2] > macd_h[i1]:
+                signals.append({
+                    "kind": "bullish",
+                    "indicator": "macd",
+                    "idx1": int(i1),
+                    "idx2": int(i2),
+                    "date1": idx_labels[i1],
+                    "date2": idx_labels[i2],
+                    "price1": round(p1, 2),
+                    "price2": round(p2, 2),
+                    "osc1": round(float(macd_h[i1]), 3),
+                    "osc2": round(float(macd_h[i2]), 3),
+                    "summary": f"Price lower low (${p1:.2f} → ${p2:.2f}) while MACD histogram improved ({macd_h[i1]:.3f} → {macd_h[i2]:.3f})",
+                })
+
+    # Bearish divergences on consecutive swing highs
+    for k in range(1, len(p_highs)):
+        i1, i2 = p_highs[k - 1], p_highs[k]
+        if i2 - i1 < 4:
+            continue
+        p1, p2 = float(highs[i1]), float(highs[i2])
+        if p2 > p1 * 1.003:
+            if np.isfinite(rsi[i1]) and np.isfinite(rsi[i2]) and rsi[i2] < rsi[i1] - 1.5:
+                signals.append({
+                    "kind": "bearish",
+                    "indicator": "rsi",
+                    "idx1": int(i1),
+                    "idx2": int(i2),
+                    "date1": idx_labels[i1],
+                    "date2": idx_labels[i2],
+                    "price1": round(p1, 2),
+                    "price2": round(p2, 2),
+                    "osc1": round(float(rsi[i1]), 1),
+                    "osc2": round(float(rsi[i2]), 1),
+                    "summary": f"Price higher high (${p1:.2f} → ${p2:.2f}) while RSI(14) fell ({rsi[i1]:.1f} → {rsi[i2]:.1f})",
+                })
+            elif np.isfinite(macd_h[i1]) and np.isfinite(macd_h[i2]) and macd_h[i1] > 0 and macd_h[i2] < macd_h[i1]:
+                signals.append({
+                    "kind": "bearish",
+                    "indicator": "macd",
+                    "idx1": int(i1),
+                    "idx2": int(i2),
+                    "date1": idx_labels[i1],
+                    "date2": idx_labels[i2],
+                    "price1": round(p1, 2),
+                    "price2": round(p2, 2),
+                    "osc1": round(float(macd_h[i1]), 3),
+                    "osc2": round(float(macd_h[i2]), 3),
+                    "summary": f"Price higher high (${p1:.2f} → ${p2:.2f}) while MACD histogram weakened ({macd_h[i1]:.3f} → {macd_h[i2]:.3f})",
+                })
+
+    signals.sort(key=lambda s: -s["idx2"])
+    return sorted(signals[:max_signals], key=lambda s: s["idx2"])
+
+
+def detect_candlestick_patterns(
+    ind_df: pd.DataFrame,
+    lookback: int = 40,
+    max_signals: int = 6,
+) -> list[dict[str, Any]]:
+    """Rule-based candlestick patterns: Engulfing, Hammer, Shooting Star, Inside Bar."""
+    if ind_df.empty or len(ind_df) < 12:
+        return []
+    n = len(ind_df)
+    opens = ind_df["Open"].to_numpy(dtype=float)
+    highs = ind_df["High"].to_numpy(dtype=float)
+    lows = ind_df["Low"].to_numpy(dtype=float)
+    closes = ind_df["Close"].to_numpy(dtype=float)
+    atr = ind_df["atr_14"].to_numpy(dtype=float) if "atr_14" in ind_df.columns else np.full(n, np.nan)
+    idx_labels = [
+        x.strftime("%Y-%m-%d %H:%M") if hasattr(x, "hour") and (x.hour or x.minute) else str(x)[:10]
+        for x in ind_df.index
+    ]
+
+    signals: list[dict[str, Any]] = []
+    start = max(10, n - lookback)
+    for i in range(start, n):
+        o, h, l, c = opens[i], highs[i], lows[i], closes[i]
+        po, ph, pl, pc = opens[i - 1], highs[i - 1], lows[i - 1], closes[i - 1]
+        if not all(np.isfinite([o, h, l, c, po, ph, pl, pc])):
+            continue
+        rng = h - l
+        if rng <= 0:
+            continue
+        body = abs(c - o)
+        prev_body = abs(pc - po)
+        upper_wick = h - max(o, c)
+        lower_wick = min(o, c) - l
+        atr_i = atr[i] if np.isfinite(atr[i]) and atr[i] > 0 else rng
+        win_lo = float(np.min(lows[i - 10 : i + 1]))
+        win_hi = float(np.max(highs[i - 10 : i + 1]))
+        win_span = max(win_hi - win_lo, 1e-6)
+        pos_in_range = (c - win_lo) / win_span
+
+        # 1. Bullish / Bearish Engulfing
+        if pc < po and c > o and o <= pc and c >= po and body >= 0.45 * atr_i and body > prev_body:
+            signals.append({
+                "name": "Bullish Engulfing",
+                "bias": "bullish",
+                "idx": int(i),
+                "date": idx_labels[i],
+                "price": round(float(l), 2),
+                "description": "Bullish candle body engulfed prior red candle.",
+            })
+        elif pc > po and c < o and o >= pc and c <= po and body >= 0.45 * atr_i and body > prev_body:
+            signals.append({
+                "name": "Bearish Engulfing",
+                "bias": "bearish",
+                "idx": int(i),
+                "date": idx_labels[i],
+                "price": round(float(h), 2),
+                "description": "Bearish candle body engulfed prior green candle.",
+            })
+        # 2. Hammer (bullish pin bar near lower 40% of 10-bar range)
+        elif body > 0 and lower_wick >= 2.0 * body and upper_wick <= 0.4 * body and rng >= 0.6 * atr_i and pos_in_range <= 0.45:
+            signals.append({
+                "name": "Hammer",
+                "bias": "bullish",
+                "idx": int(i),
+                "date": idx_labels[i],
+                "price": round(float(l), 2),
+                "description": "Long lower rejection wick near recent lows.",
+            })
+        # 3. Shooting Star (bearish pin bar near upper 40% of 10-bar range)
+        elif body > 0 and upper_wick >= 2.0 * body and lower_wick <= 0.4 * body and rng >= 0.6 * atr_i and pos_in_range >= 0.55:
+            signals.append({
+                "name": "Shooting Star",
+                "bias": "bearish",
+                "idx": int(i),
+                "date": idx_labels[i],
+                "price": round(float(h), 2),
+                "description": "Long upper rejection wick near recent highs.",
+            })
+        # 4. Inside Bar (volatility contraction after >= 0.7x ATR bar)
+        elif h <= ph and l >= pl and (ph - pl) >= 0.7 * atr_i:
+            signals.append({
+                "name": "Inside Bar",
+                "bias": "neutral",
+                "idx": int(i),
+                "date": idx_labels[i],
+                "price": round(float(h), 2),
+                "description": "Contained inside prior bar's high/low range (compression).",
+            })
+
+    return signals[-max_signals:]
+
+
+def compute_heikin_ashi(df: pd.DataFrame) -> pd.DataFrame:
+    """Compute standard Heikin Ashi OHLC dataframe while preserving index & Volume."""
+    if df.empty:
+        return df.copy()
+    o = df["Open"].to_numpy(dtype=float)
+    h = df["High"].to_numpy(dtype=float)
+    l = df["Low"].to_numpy(dtype=float)
+    c = df["Close"].to_numpy(dtype=float)
+    ha_close = (o + h + l + c) / 4.0
+    ha_open = np.empty_like(ha_close)
+    ha_open[0] = (o[0] + c[0]) / 2.0
+    for i in range(1, len(df)):
+        ha_open[i] = (ha_open[i - 1] + ha_close[i - 1]) / 2.0
+    ha_high = np.maximum.reduce([h, ha_open, ha_close])
+    ha_low = np.minimum.reduce([l, ha_open, ha_close])
+    out = df.copy()
+    out["Open"] = ha_open
+    out["High"] = ha_high
+    out["Low"] = ha_low
+    out["Close"] = ha_close
+    return out

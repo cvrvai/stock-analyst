@@ -19,6 +19,69 @@ export interface StructureZone {
   status: string;
 }
 
+export type StrategyPlaybookKey =
+  | "smc"
+  | "breakout"
+  | "trend_fib"
+  | "divergence"
+  | "reversal"
+  | "heikin_trend";
+
+export type StrategyAutomationMode = "off" | "auto" | StrategyPlaybookKey;
+
+export interface StrategyPlaybook {
+  key: StrategyPlaybookKey;
+  name: string;
+  short_name: string;
+  signal_count: number;
+  match_score: number;
+  active: boolean;
+  bias: "Bullish" | "Bearish" | "Neutral";
+  signals: string[];
+  layers: string[];
+  lower_panel: string;
+}
+
+export interface StrategyAutomationPayload {
+  recommended_key: StrategyPlaybookKey;
+  recommended_name: string;
+  reason: string;
+  playbooks: StrategyPlaybook[];
+}
+
+export interface FairValueGap {
+  kind: "bullish" | "bearish";
+  idx: number;
+  date: string;
+  bottom: number;
+  top: number;
+  gap_pct: number;
+  status: "unfilled" | "partially_filled" | "mitigated";
+}
+
+export interface DivergenceSignal {
+  kind: "bullish" | "bearish";
+  indicator: "rsi" | "macd";
+  idx1: number;
+  idx2: number;
+  date1: string;
+  date2: string;
+  price1: number;
+  price2: number;
+  osc1: number;
+  osc2: number;
+  summary: string;
+}
+
+export interface CandlestickPatternSignal {
+  name: string;
+  bias: "bullish" | "bearish" | "neutral";
+  idx: number;
+  date: string;
+  price: number;
+  description: string;
+}
+
 export interface StructurePayload {
   structure_regime: string;
   swings: { idx: number; date: string; kind: "high" | "low"; label: string; price: number }[];
@@ -33,6 +96,9 @@ export interface StructurePayload {
   major_support: number | null;
   pdh: number | null;
   pdl: number | null;
+  fair_value_gaps?: FairValueGap[];
+  divergences?: DivergenceSignal[];
+  candlestick_patterns?: CandlestickPatternSignal[];
 }
 
 export interface VolumeProfileBin {
@@ -268,6 +334,7 @@ export interface StockV2Analysis {
   trade_plan: TradePlan;
   mtf_alignment: Record<string, any> | null;
   structure: StructurePayload;
+  strategy_automation?: StrategyAutomationPayload;
   modules: Record<string, any>;
   conflicting_evidence: string[];
   missing_data: string[];
@@ -445,6 +512,7 @@ export interface StockPayload {
   limitations: string[];
   market_session?: MarketSessionInfo;
   structure?: StructurePayload;
+  strategy_automation?: StrategyAutomationPayload;
   volume_profile?: { bins: VolumeProfileBin[]; poc_price: number | null };
   ohlcv: {
     dates: string[];
@@ -667,6 +735,8 @@ export type EvidenceCategory =
   | "rsi"
   | "macd"
   | "candlestick"
+  | "fvg"
+  | "divergence"
   | "breakout"
   | "breakdown";
 
@@ -691,6 +761,7 @@ export interface ChartEvidenceRef {
   candleTimes?: number[];
   swingPoints?: { idx: number; price: number; label: string; kind: "high" | "low" }[];
   trendline?: { p1: { idx: number; price: number }; p2: { idx: number; price: number } };
+  divergenceLine?: { idx1: number; price1: number; idx2: number; price2: number; indicator: "rsi" | "macd"; kind: "bullish" | "bearish" };
   label?: string;
 }
 

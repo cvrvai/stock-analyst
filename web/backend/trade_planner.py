@@ -17,6 +17,7 @@ from sqlalchemy import select
 from .market_structure import (
     compute_canonical_price_levels,
     compute_market_structure,
+    compute_strategy_automation,
     get_market_session_status,
     score_setup_v2,
 )
@@ -1272,6 +1273,7 @@ def build_v2_research_report(
         "trade_plan": trade_plan,
         "mtf_alignment": mtf,
         "structure": structure,
+        "strategy_automation": compute_strategy_automation(ind_df.tail(260), structure, ema_info=ema_info, patterns=None),
         "modules": modules,
         "conflicting_evidence": conflicts,
         "missing_data": missing,

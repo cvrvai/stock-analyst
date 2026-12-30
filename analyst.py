@@ -161,6 +161,7 @@ def _cmd_analyze(args: argparse.Namespace) -> None:
                 "atr_14": _last(ohlcv.get("atr_14")),
             },
             "market_structure": rep.get("structure"),
+            "strategy_automation": st.get("strategy_automation") or rep.get("strategy_automation"),
             "setup_scoring": rep.get("setup_scoring"),
             "trade_plan": rep.get("trade_plan"),
             "fundamentals": st.get("fundamentals"),

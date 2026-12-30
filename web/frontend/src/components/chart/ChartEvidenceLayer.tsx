@@ -360,6 +360,50 @@ export function ChartEvidenceLayer({
       );
     }
 
+    if (activeEv.category === "fvg" && ref.upperPrice !== undefined && ref.lowerPrice !== undefined) {
+      const yTop = toY(ref.upperPrice);
+      const yBot = toY(ref.lowerPrice);
+      if (yTop === null || yBot === null) return null;
+      const x1 = ref.startIdx !== undefined ? (toX(ref.startIdx) ?? 0) : 0;
+      const left = clamp(x1, 0, Math.max(0, width - 24));
+      const isBull = (ref.label || "").toLowerCase().includes("bull");
+      const col = isBull ? cPos : cNeg;
+      return (
+        <g opacity={op}>
+          <rect
+            x={left}
+            y={Math.min(yTop, yBot)}
+            width={Math.max(16, width - left)}
+            height={Math.max(4, Math.abs(yBot - yTop))}
+            fill={col}
+            fillOpacity={isDark ? 0.14 : 0.1}
+            stroke={col}
+            strokeWidth={isLocked ? 1.25 : 1}
+            strokeDasharray="4 3"
+          />
+          {renderPill(left + 6, Math.min(yTop, yBot) - 12, ref.label || activeEv.title, col, activeEv.id)}
+        </g>
+      );
+    }
+
+    if (activeEv.category === "divergence" && ref.divergenceLine) {
+      const dl = ref.divergenceLine;
+      const x1 = toX(dl.idx1);
+      const y1 = toY(dl.price1);
+      const x2 = toX(dl.idx2);
+      const y2 = toY(dl.price2);
+      if (x1 === null || y1 === null || x2 === null || y2 === null) return null;
+      const col = dl.kind === "bullish" ? cPos : cNeg;
+      return (
+        <g opacity={op}>
+          <line x1={x1} y1={y1} x2={x2} y2={y2} stroke={col} strokeWidth={2} strokeDasharray="5 3" />
+          <circle cx={x1} cy={y1} r={4} fill={col} stroke={pillBg} strokeWidth={1.3} />
+          <circle cx={x2} cy={y2} r={4.5} fill={col} stroke={pillBg} strokeWidth={1.3} />
+          {renderPill(Math.min(x1, x2), Math.min(y1, y2) - 16, ref.label || activeEv.title, col, activeEv.id)}
+        </g>
+      );
+    }
+
     if (activeEv.category === "candlestick") {
       const x1 = ref.startIdx !== undefined ? toX(ref.startIdx) : null;
       const x2 = ref.endIdx !== undefined ? toX(ref.endIdx) : null;

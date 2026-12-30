@@ -516,3 +516,90 @@ def test_15m_normalize_duplicate_close_and_day_trading_endpoint():
     assert r1.status_code in (200, 404), f"Unexpected 15M status: {r1.status_code} {r1.text}"
     r2 = client.get("/api/stock/INTC/analysis-v2?timeframe=15M&horizon=day")
     assert r2.status_code in (200, 404), f"Unexpected 15M v2 status: {r2.status_code} {r2.text}"
+
+
+def test_data_trader_detectors_and_structure_keys():
+    """Verify FVG, RSI/MACD divergence, candlestick patterns, and Heikin Ashi."""
+    import numpy as np
+    import pandas as pd
+    import sys
+    from pathlib import Path
+
+    scripts_dir = str(Path(__file__).resolve().parents[2] / ".agents" / "skills" / "stock-analyst" / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    from indicators import (
+        compute_all_indicators,
+        compute_heikin_ashi,
+        detect_candlestick_patterns,
+        detect_divergences,
+        detect_fair_value_gaps,
+    )
+
+    dates = pd.date_range("2026-01-01", periods=60, freq="B")
+    # Build synthetic series with a clear bullish FVG around bar 45 and bullish engulfing at bar 58
+    closes = np.linspace(100.0, 108.0, 60)
+    opens = closes - 0.3
+    highs = np.maximum(opens, closes) + 0.5
+    lows = np.minimum(opens, closes) - 0.5
+    vols = np.full(60, 1_000_000.0)
+    # Create explicit bullish 3-candle FVG: low[46] > high[44]
+    highs[44] = 105.0
+    opens[45], closes[45], lows[45], highs[45] = 105.2, 110.0, 105.1, 110.2
+    opens[46], closes[46], lows[46], highs[46] = 110.0, 111.0, 108.0, 111.5
+    # Keep bars after 46 above 108.0 so the FVG stays unfilled
+    for j in range(47, 60):
+        opens[j], closes[j], lows[j], highs[j] = 110.5, 111.2, 109.5, 112.0
+    # Create explicit Bullish Engulfing at bar 58
+    opens[57], closes[57], lows[57], highs[57] = 111.0, 110.0, 109.8, 111.2
+    opens[58], closes[58], lows[58], highs[58] = 109.7, 112.2, 109.6, 112.5
+
+    df = pd.DataFrame(
+        {"Open": opens, "High": highs, "Low": lows, "Close": closes, "Volume": vols},
+        index=dates,
+    )
+    ind = compute_all_indicators(df)
+
+    fvgs = detect_fair_value_gaps(ind)
+    assert any(g["kind"] == "bullish" and g["status"] == "unfilled" for g in fvgs), f"Expected unfilled bullish FVG, got {fvgs}"
+
+    pats = detect_candlestick_patterns(ind)
+    assert any(p["name"] == "Bullish Engulfing" for p in pats), f"Expected Bullish Engulfing, got {pats}"
+
+    divs = detect_divergences(ind)
+    assert isinstance(divs, list)
+
+    ha = compute_heikin_ashi(df)
+    assert len(ha) == len(df)
+    assert np.isclose(ha["Close"].iloc[-1], (opens[-1] + highs[-1] + lows[-1] + closes[-1]) / 4.0)
+
+    # Verify API endpoint includes the three new additive structure fields
+    resp = client.get("/api/stock/INTC?timeframe=1D&include_forecast=false")
+    assert resp.status_code == 200
+    st = resp.json().get("structure") or {}
+    assert "fair_value_gaps" in st and isinstance(st["fair_value_gaps"], list)
+    assert "divergences" in st and isinstance(st["divergences"], list)
+    assert "candlestick_patterns" in st and isinstance(st["candlestick_patterns"], list)
+
+
+def test_strategy_automation_endpoint_and_cli():
+    """Verify Auto Strategy returns 6 ranked playbooks on API and CLI."""
+    resp = client.get("/api/stock/INTC?timeframe=1D&include_forecast=false")
+    assert resp.status_code == 200
+    sa = resp.json().get("strategy_automation")
+    assert sa is not None, "Missing strategy_automation on /api/stock/INTC"
+    keys = {p["key"] for p in sa["playbooks"]}
+    expected = {"smc", "breakout", "trend_fib", "divergence", "reversal", "heikin_trend"}
+    assert keys == expected, f"Expected {expected}, got {keys}"
+    assert sa["recommended_key"] in expected
+    assert isinstance(sa["reason"], str) and len(sa["reason"]) > 5
+    for p in sa["playbooks"]:
+        assert 0 <= p["match_score"] <= 100
+        assert isinstance(p["signal_count"], int)
+        assert p["bias"] in ("Bullish", "Bearish", "Neutral")
+        assert isinstance(p["layers"], list) and len(p["layers"]) > 0
+
+    v2_resp = client.get("/api/stock/INTC/analysis-v2?timeframe=1D&horizon=swing")
+    assert v2_resp.status_code == 200
+    v2_sa = v2_resp.json().get("strategy_automation")
+    assert v2_sa is not None and v2_sa["recommended_key"] in expected
