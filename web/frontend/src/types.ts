@@ -737,6 +737,7 @@ export type EvidenceCategory =
   | "candlestick"
   | "fvg"
   | "divergence"
+  | "strategy"
   | "breakout"
   | "breakdown";
 
@@ -783,5 +784,7 @@ export interface AnalysisEvidence {
   status: EvidenceStatus;
   chartAvailable: boolean;
   chartReferences: ChartEvidenceRef;
+  strategyPlaybooks?: StrategyPlaybook[];
+  recommendedStrategyKey?: StrategyPlaybookKey;
   sourceReferences?: { name: string; url?: string; detail?: string }[];
 }

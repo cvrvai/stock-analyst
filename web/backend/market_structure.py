@@ -845,7 +845,7 @@ def compute_strategy_automation(
             "active": len(brk_sigs) >= 2,
             "bias": _bias_from_dir(brk_dir),
             "signals": brk_sigs[:3],
-            "layers": ["EMA 20/50/200", "S/R", "Trendlines", "Vol Profile", "Setup Box"],
+            "layers": ["EMA 20/50/200", "Trendlines", "Setup Box"],
             "lower_panel": "off",
         },
         {

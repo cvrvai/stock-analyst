@@ -25,6 +25,7 @@ import type {
   SmartAlertPreset,
   StockPayload,
   StockV2Analysis,
+  StrategyAutomationMode,
 } from "../types";
 
 export type AnalyzeTab = "overview" | "chart" | "technical" | "fundamentals" | "gemini" | "history";
@@ -126,6 +127,37 @@ export function StockExplorerView({
   const [lockedEvidenceId, setLockedEvidenceId] = useState<string | null>(null);
   const [activeScenario, setActiveScenario] = useState<ScenarioKey | null>(null);
   const [scrollTargetId, setScrollTargetId] = useState<string | null>(null);
+  const [strategyMode, setStrategyMode] = useState<StrategyAutomationMode>(() => {
+    try {
+      const raw = window.localStorage.getItem("stock-analyst-strategy-mode-v2");
+      if (
+        raw === "off" ||
+        raw === "auto" ||
+        raw === "smc" ||
+        raw === "breakout" ||
+        raw === "trend_fib" ||
+        raw === "divergence" ||
+        raw === "reversal" ||
+        raw === "heikin_trend"
+      ) {
+        return raw;
+      }
+    } catch {
+      /* ignore */
+    }
+    return "auto";
+  });
+
+  const handleSelectStrategyMode = useCallback((next: StrategyAutomationMode) => {
+    setLockedEvidenceId(null);
+    setActiveScenario(null);
+    setStrategyMode(next);
+    try {
+      window.localStorage.setItem("stock-analyst-strategy-mode-v2", next);
+    } catch {
+      /* ignore */
+    }
+  }, []);
 
   const [showTradePlanZones, setShowTradePlanZones] = useState(false);
   const [alertDraft, setAlertDraft] = useState<AlertDraft | null>(null);
@@ -487,6 +519,8 @@ export function StockExplorerView({
           lockedEvidenceId={lockedEvidenceId}
           activeScenario={activeScenario}
           chartHeight={effectiveChartHeight}
+          strategyMode={strategyMode}
+          onStrategyModeChange={handleSelectStrategyMode}
           onAnnotationClick={handleAnnotationClick}
           onDismissEvidence={handleDismissEvidence}
           onBackToExplanation={(id) => setScrollTargetId(id)}
@@ -530,6 +564,8 @@ export function StockExplorerView({
         hoveredId={hoveredEvidenceId}
         lockedId={lockedEvidenceId}
         scrollTargetId={scrollTargetId}
+        strategyMode={strategyMode}
+        onSelectStrategyMode={handleSelectStrategyMode}
         onHover={setHoveredEvidenceId}
         onToggleLock={handleToggleLock}
         onClearLock={() => setLockedEvidenceId(null)}

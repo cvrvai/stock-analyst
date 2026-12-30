@@ -93,7 +93,56 @@ export function buildAnalysisEvidence(
   let seq = 1;
   const nextOrder = () => String(seq++).padStart(2, "0");
 
-  // 01 — Market structure / Consolidation
+  // 01 — Strategy Analysis FIRST (evaluates all 6 playbooks & auto-applies best fit onto the chart)
+  const sa = stock.strategy_automation || v2?.strategy_automation || null;
+  if (sa && sa.playbooks && sa.playbooks.length > 0) {
+    const sorted = [...sa.playbooks].sort(
+      (a, b) => b.match_score - a.match_score || b.signal_count - a.signal_count
+    );
+    const best = sorted.find((p) => p.key === sa.recommended_key) || sorted[0];
+    const runnerUp = sorted.find((p) => p.key !== best.key) || null;
+    const invLevel =
+      best.bias === "Bearish"
+        ? levels?.immediate_resistance ?? st?.immediate_resistance ?? stock.levels.resistance
+        : levels?.immediate_support ?? st?.immediate_support ?? stock.levels.support;
+    const topSignals = best.signals.length > 0 ? best.signals.join(", ") : "balanced structure signals";
+    const obsSecond = runnerUp
+      ? ` Runner-up is ${runnerUp.name} (${runnerUp.match_score}/100, ${runnerUp.signal_count} sig).`
+      : "";
+
+    out.push({
+      id: `${symbol}:${timeframe}:strategy_first`,
+      orderLabel: nextOrder(),
+      title: `Strategy analysis: ${best.name}`,
+      symbol,
+      timeframe,
+      asOf,
+      source: "quantitative",
+      category: "strategy",
+      observation: `${best.name} ranks #1 (${best.match_score}/100 · ${best.bias}) driven by ${topSignals}, so it is automatically applied to the chart above.${obsSecond} Rows below break down each supporting signal in detail.`,
+      evidence: sorted
+        .slice(0, 4)
+        .map((p) => `${p.name} ${p.match_score}/100 (${p.signal_count} sig)`)
+        .join(" · "),
+      interpretation: `Automatically displays: ${best.layers.join(", ")}. Select any strategy chip below to switch chart overlays immediately, or review rows 02+ for market structure, momentum, volume, patterns, and fundamentals.`,
+      invalidation:
+        invLevel !== null && invLevel !== undefined
+          ? `A confirmed ${timeframe} close ${best.bias === "Bearish" ? "above" : "below"} ${fmtUsd(invLevel)} shifts the active bias.`
+          : undefined,
+      calculation:
+        "Deterministic 6-playbook confluence engine scoring Smart Money (FVG/BOS/CHoCH/S&D), Breakout & Range, Trend Pullback & Fib, Momentum & Divergence, Reversal & Exhaustion, and Heikin Ashi Trend strictly from real calculated metrics.",
+      actionLabel: `Show ${best.name} on chart`,
+      status: "interpreted",
+      chartAvailable: aligned,
+      chartReferences: {
+        label: `${best.name} (${best.match_score}/100)`,
+      },
+      strategyPlaybooks: sorted,
+      recommendedStrategyKey: best.key,
+    });
+  }
+
+  // 02 — Market structure / Consolidation
   const immRes = levels?.immediate_resistance ?? st?.immediate_resistance ?? stock.levels.resistance;
   const immSup = levels?.immediate_support ?? st?.immediate_support ?? stock.levels.support;
   if (immRes !== null && immSup !== null && immRes > immSup) {

@@ -44,6 +44,11 @@ or modify historical prediction records after observing market outcomes.
    (Buffett's 5 Stoic principles). Distinguish strong companies from strong
    trading setups, report contradictory evidence and invalidation levels, and
    output "No qualifying setups" when thresholds are not met.
+7. **Strategy-First Analysis Order**: For single-stock analysis and live chart
+   automation, evaluate `strategy_automation` (the 6 deterministic playbooks:
+   SMC, Breakout & Range, Trend/Fib, Divergence, Reversal, Heikin Ashi Trend)
+   FIRST and apply the best-fit playbook onto the chart before detailing
+   supporting market structure, indicators, patterns, and fundamentals.
 
 ## Reference Documentation (Progressive Disclosure)
 

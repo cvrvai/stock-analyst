@@ -114,6 +114,8 @@ interface Props {
   lockedEvidenceId?: string | null;
   activeScenario?: ScenarioKey | null;
   chartHeight?: number;
+  strategyMode?: StrategyAutomationMode;
+  onStrategyModeChange?: (mode: StrategyAutomationMode) => void;
   onAnnotationClick?: (evidenceId: string) => void;
   onDismissEvidence?: () => void;
   onBackToExplanation?: (evidenceId: string) => void;
@@ -209,7 +211,7 @@ function computeHeikinAshiBars(
   return out;
 }
 
-const STRATEGY_MODE_KEY = "stock-analyst-strategy-mode-v1";
+const STRATEGY_MODE_KEY = "stock-analyst-strategy-mode-v2";
 const VALID_STRATEGY_MODES = new Set<string>([
   "off",
   "auto",
@@ -228,7 +230,7 @@ function loadStrategyMode(): StrategyAutomationMode {
   } catch {
     /* ignore */
   }
-  return "off";
+  return "auto";
 }
 
 function getResponsiveViewport(
@@ -391,6 +393,8 @@ export function StockTerminalChart({
   lockedEvidenceId = null,
   activeScenario = null,
   chartHeight,
+  strategyMode: controlledStrategyMode,
+  onStrategyModeChange,
   onAnnotationClick,
   onDismissEvidence,
   onBackToExplanation,
@@ -442,7 +446,20 @@ export function StockTerminalChart({
   const [rsiPopoverOpen, setRsiPopoverOpen] = useState(false);
   const rsiPopoverRef = useRef<HTMLDivElement | null>(null);
   const [showVolProfile, setShowVolProfile] = useState(false);
-  const [strategyMode, setStrategyMode] = useState<StrategyAutomationMode>(() => loadStrategyMode());
+  const [localStrategyMode, setLocalStrategyMode] = useState<StrategyAutomationMode>(() => loadStrategyMode());
+  const strategyMode = controlledStrategyMode !== undefined ? controlledStrategyMode : localStrategyMode;
+  const setStrategyMode = useCallback(
+    (next: StrategyAutomationMode) => {
+      try {
+        window.localStorage.setItem(STRATEGY_MODE_KEY, next);
+      } catch {
+        /* ignore */
+      }
+      if (onStrategyModeChange) onStrategyModeChange(next);
+      else setLocalStrategyMode(next);
+    },
+    [onStrategyModeChange]
+  );
   const [strategyMenuOpen, setStrategyMenuOpen] = useState(false);
   const strategyMenuRef = useRef<HTMLDivElement | null>(null);
   const lastAppliedStrategyRef = useRef<string>("");
@@ -528,8 +545,8 @@ export function StockTerminalChart({
         setShowEma(true);
         setShowSetupBox(true);
         onToggleTradePlan?.(true);
-        setShowLevels(true);
-        setShowVolProfile(true);
+        setShowLevels(false);
+        setShowVolProfile(false);
         setAutoPrefs({ trendlines: true, srLines: false, fib: false, measure: false });
         setShowFvg(false);
         setShowStructure(false);

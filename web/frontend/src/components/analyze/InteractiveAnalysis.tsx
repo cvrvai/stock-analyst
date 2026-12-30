@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { AnalysisObservation } from "./AnalysisObservation";
 import { EmptyState } from "../ui/EmptyState";
-import type { AnalysisEvidence } from "../../types";
+import type { AnalysisEvidence, StrategyAutomationMode } from "../../types";
 
 interface Props {
   evidences: AnalysisEvidence[];
@@ -12,6 +12,8 @@ interface Props {
   hoveredId: string | null;
   lockedId: string | null;
   scrollTargetId: string | null;
+  strategyMode?: StrategyAutomationMode;
+  onSelectStrategyMode?: (mode: StrategyAutomationMode) => void;
   onHover: (id: string | null) => void;
   onToggleLock: (id: string) => void;
   onClearLock: () => void;
@@ -27,6 +29,8 @@ export function InteractiveAnalysis({
   hoveredId,
   lockedId,
   scrollTargetId,
+  strategyMode = "auto",
+  onSelectStrategyMode,
   onHover,
   onToggleLock,
   onClearLock,
@@ -58,7 +62,7 @@ export function InteractiveAnalysis({
               asOf ? `Updated ${asOf}` : null,
               `${timeframe} timeframe`,
               freshness || "delayed data",
-              "Hover to preview · Click to lock on chart",
+              "Strategy first · Hover to preview · Click to lock on chart",
             ]
               .filter(Boolean)
               .join(" · ")}
@@ -105,6 +109,8 @@ export function InteractiveAnalysis({
               item={ev}
               isHovered={hoveredId === ev.id}
               isLocked={lockedId === ev.id}
+              strategyMode={strategyMode}
+              onSelectStrategyMode={onSelectStrategyMode}
               onHover={onHover}
               onToggleLock={onToggleLock}
               onJumpToChart={onJumpToChart}
