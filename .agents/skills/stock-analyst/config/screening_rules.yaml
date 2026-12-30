@@ -1,0 +1,53 @@
+# Configurable Screening Rules, Scoring Weights & Stoic Discipline Guards
+# Versioned in strategy_versions table; never auto-modified without approval.
+
+strategy_version: "v1.0.0"
+
+weights:
+  technical_strength: 25
+  breakout_readiness: 20
+  volume_confirmation: 15
+  fundamental_strength: 15
+  market_sentiment_catalysts: 10
+  sector_strength: 10
+  risk_assessment: 5
+
+liquidity_filters:
+  min_price: 5.0
+  min_market_cap_usd: 1000000000          # $1B
+  min_avg_volume_20d: 300000              # 300k shares/day
+  min_avg_dollar_volume_20d: 10000000     # $10M/day
+
+selection_thresholds:
+  min_qualifying_score: 58.0              # Never force picks below threshold
+  max_watchlist_size: 10
+  max_per_sector: 3                       # Encourage multi-sector diversity
+
+anti_fomo_guards:
+  max_rsi_no_penalty: 72.0
+  rsi_hard_warning: 78.0
+  max_atr_above_ema20_no_penalty: 2.0
+  max_atr_above_ema20_penalty_points: 12.0
+  earnings_risk_window_trading_days: 10
+  earnings_risk_penalty_points: 5.0
+  unexplained_spike_daily_pct: 8.0
+  unexplained_spike_penalty_points: 8.0
+
+risk_management:
+  min_risk_to_reward: 1.5
+  default_stop_atr_multiplier: 1.8
+  max_stop_atr_multiplier: 2.5            # Caps overly wide distant pivot stops
+  default_target_atr_multiplier: 3.5
+  low_risk_max_atr_pct: 0.025
+  medium_risk_max_atr_pct: 0.045
+  low_risk_max_stop_pct: 5.5              # Stops >5.5% cannot be classified Low Risk
+  medium_risk_max_stop_pct: 9.5
+
+setup_categories:
+  breakout_confirm_min_rvol: 1.25         # Weak-volume stocks CANNOT be Confirmed breakout
+  breakout_prep_max_dist_res_pct: 4.5
+  early_watchlist_min_score: 52.0
+  require_min_rr_for_breakout: true
+
+forecast_horizons: [1, 5, 10, 20]
+primary_forecast_horizon: 10

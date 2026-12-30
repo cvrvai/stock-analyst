@@ -1,0 +1,8 @@
+model,calibrator,n_test,base_rate_pct,pr_auc,roc_auc,brier_calibrated,brier_skill_vs_base,ece_10bin,precision_pct,recall_pct,f1,fpr_pct,top_5_precision_pct,top_5_avg_net_ret_pct,top_5_avg_mfe_pct,top_5_avg_mae_pct,is_calibrated_better_than_base
+logistic_regression,isotonic,2700,13.81,0.2359,0.6582,0.1166,0.0203,0.0073,22.1,56.3,0.3172,31.8,28.3,2.92,13.68,-9.7,True
+random_forest,isotonic,2700,13.81,0.2154,0.646,0.116,0.0257,0.0124,17.8,76.4,0.2892,56.4,27.8,3.3,12.37,-8.74,True
+xgboost,isotonic,2700,13.81,0.2124,0.6162,0.1165,0.0215,0.0095,18.8,48.5,0.2706,33.7,26.7,2.63,12.02,-9.0,True
+lightgbm,isotonic,2700,13.81,0.2009,0.6197,0.1177,0.0118,0.0153,18.9,48.8,0.2727,33.5,22.8,2.22,12.1,-8.89,True
+baseline_stock_analyst_v1,uncalibrated_score,2700,13.81,0.1123,0.411,0.4074,-2.4214,0.5032,8.6,18.0,0.1165,30.5,6.1,-0.57,6.11,-5.88,False
+baseline_article_12_rules,uncalibrated_rule_count,2700,13.81,0.1144,0.4064,0.3692,-2.1011,0.44,10.3,24.1,0.1442,33.7,8.3,-0.88,6.43,-6.54,False
+baseline_climatology,base_rate,2700,13.81,0.1381,0.5,0.1201,-0.0084,0.0317,13.8,100.0,0.2428,100.0,15.0,1.22,7.3,-5.62,False

@@ -1,0 +1,94 @@
+# 15 US Market Sectors & Sub-Industries Mapped to Benchmark ETFs
+
+sectors:
+  - id: technology
+    name: Technology
+    etf: XLK
+  - id: semiconductors
+    name: Semiconductors
+    etf: SMH
+  - id: communication_services
+    name: Communication Services
+    etf: XLC
+  - id: energy
+    name: Energy
+    etf: XLE
+  - id: oil_and_gas
+    name: Oil & Gas
+    etf: XOP
+  - id: financial_services
+    name: Financial Services
+    etf: XLF
+  - id: healthcare
+    name: Healthcare
+    etf: XLV
+  - id: pharmaceuticals
+    name: Pharmaceuticals
+    etf: XPH
+  - id: consumer_staples
+    name: Consumer Staples
+    etf: XLP
+  - id: beverages
+    name: Beverages
+    etf: PBJ
+  - id: consumer_discretionary
+    name: Consumer Discretionary
+    etf: XLY
+  - id: industrials
+    name: Industrials
+    etf: XLI
+  - id: materials
+    name: Materials
+    etf: XLB
+  - id: utilities
+    name: Utilities
+    etf: XLU
+  - id: real_estate
+    name: Real Estate
+    etf: XLRE
+
+benchmarks:
+  sp500:
+    symbol: "^GSPC"
+    name: "S&P 500"
+  nasdaq100:
+    symbol: "^NDX"
+    name: "Nasdaq-100"
+  dowjones:
+    symbol: "^DJI"
+    name: "Dow Jones Industrial Average"
+  russell2000:
+    symbol: "^RUT"
+    name: "Russell 2000"
+  vix:
+    symbol: "^VIX"
+    name: "CBOE Volatility Index (VIX)"
+  dxy:
+    symbol: "DX-Y.NYB"
+    name: "US Dollar Index (DXY)"
+  wti_oil:
+    symbol: "CL=F"
+    name: "WTI Crude Oil"
+  gold:
+    symbol: "GC=F"
+    name: "Gold Futures"
+  us10y:
+    symbol: "^TNX"
+    name: "US 10-Year Treasury Yield"
+
+fred_series:
+  fed_funds:
+    id: DFF
+    name: "Federal Funds Effective Rate"
+  cpi:
+    id: CPIAUCSL
+    name: "US CPI All Urban Consumers"
+  dgs10:
+    id: DGS10
+    name: "10-Year Treasury Constant Maturity"
+  yield_curve_10y2y:
+    id: T10Y2Y
+    name: "10Y-2Y Treasury Spread"
+  wti_spot:
+    id: DCOILWTICO
+    name: "WTI Crude Oil Spot (FRED)"

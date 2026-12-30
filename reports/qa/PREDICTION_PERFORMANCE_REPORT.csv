@@ -1,0 +1,4 @@
+prediction_origin,n_total,n_pending,n_matured,n_evaluated,n_invalidated,n_directional_calls,correct_count_incl_inv,incorrect_count_incl_inv,evaluated_only_dir_acc_pct,including_invalidated_dir_acc_pct,directional_calls_only_acc_pct,avg_mae_usd,avg_rmse_usd,avg_mape_pct,ci_80_coverage_pct,ci_95_coverage_pct,ema_20_mae,rsi_mae,best_model_by_mape,worst_model_by_mape
+historical_backtest,0,0,0,0,0,0,0,0,,,,,,,,,,,N/A,N/A
+historical_replay,16,0,16,11,5,8,5,11,27.3,31.2,62.5,22.8317,32.4695,6.0,62.5,87.5,9.5288,11.15,lightgbm,baseline_trend
+live_forward,40,40,0,0,0,0,0,0,,,,,,,,,,,N/A,N/A

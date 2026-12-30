@@ -1,0 +1,944 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Pre-Breakout Pattern Discovery & Event Detection Report</title>
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; max-width: 1120px; margin: 2rem auto; padding: 0 1.25rem; color: #0f172a; line-height: 1.5; background: #fff; }
+  table { border-collapse: collapse; width: 100%; margin: 1rem 0; font-size: 0.88rem; display: block; overflow-x: auto; }
+  th, td { border: 1px solid #cbd5e1; padding: 0.45rem 0.6rem; text-align: left; white-space: nowrap; }
+  th { background: #f1f5f9; font-weight: 600; }
+  blockquote { border-left: 4px solid #2563eb; background: #eff6ff; padding: 0.6rem 1rem; margin: 1rem 0; }
+  code { background: #f1f5f9; padding: 0.1rem 0.3rem; border-radius: 4px; font-size: 0.85em; }
+  img { max-width: 100%; height: auto; border: 1px solid #e2e8f0; border-radius: 8px; margin: 0.75rem 0; }
+  h1, h2, h3 { color: #0f172a; }
+  hr { border: 0; border-top: 1px solid #e2e8f0; margin: 2rem 0; }
+</style>
+</head>
+<body>
+<h1>Pre-Breakout Pattern Discovery &amp; Predictive Event Detection Report (R1–R5)</h1>
+<blockquote>
+<p><strong>Generated (UTC):</strong> 2026-12-30T00:51:28 | <strong>Universe:</strong> <code>75</code> US stocks across <code>15</code> sectors | <strong>Panel Rows:</strong> <code>15,075</code> (stride <code>5</code> trading days)
+<strong>Purged Splits (20D):</strong> Train <code>8,700</code> · Val <code>2,625</code> · Untouched Test <code>3,000</code> | <strong>Prior Engine A Rows Untouched:</strong> <code>56/56</code> (<code>56/56</code> SHA-256 valid)
+<strong>Feature Profile:</strong> <code>F3_price_vol_sector_no_macro</code> (<code>include_macro=False</code>, <code>shadow_mode=True</code>, <code>is_production=False</code>)
+<strong>Governance:</strong> Production <code>v1.0.0</code> weights (<code>25/20/15/15/10/10/5</code>) and Phase 12 automations remain <strong>UNMODIFIED / NOT ACTIVATED</strong>.</p>
+</blockquote>
+<h2>1. Historical Rally Matrix (All 5 Horizons × 4 Thresholds)</h2>
+<table>
+<thead>
+<tr>
+<th style="text-align: right;">Horizon</th>
+<th style="text-align: right;">Threshold</th>
+<th style="text-align: right;">n</th>
+<th style="text-align: right;">Realized Base %</th>
+<th style="text-align: right;">Clean (Stop-First) %</th>
+<th>Prep Stage Hit % (n)</th>
+<th>Confirmed Hit % (n)</th>
+<th>Base Stage Hit % (n)</th>
+<th>Failed Stage Hit % (n)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: right;">5D</td>
+<td style="text-align: right;">+5%</td>
+<td style="text-align: right;">15,000</td>
+<td style="text-align: right;">8.59%</td>
+<td style="text-align: right;">15.9%</td>
+<td>7.28% (1991)</td>
+<td>9.13% (460)</td>
+<td>8.28% (1353)</td>
+<td>8.88% (2726)</td>
+</tr>
+<tr>
+<td style="text-align: right;">5D</td>
+<td style="text-align: right;">+10%</td>
+<td style="text-align: right;">15,000</td>
+<td style="text-align: right;">1.39%</td>
+<td style="text-align: right;">2.51%</td>
+<td>1.0% (1991)</td>
+<td>1.74% (460)</td>
+<td>1.63% (1353)</td>
+<td>1.5% (2726)</td>
+</tr>
+<tr>
+<td style="text-align: right;">5D</td>
+<td style="text-align: right;">+15%</td>
+<td style="text-align: right;">15,000</td>
+<td style="text-align: right;">0.28%</td>
+<td style="text-align: right;">0.52%</td>
+<td>0.15% (1991)</td>
+<td>0.43% (460)</td>
+<td>0.15% (1353)</td>
+<td>0.37% (2726)</td>
+</tr>
+<tr>
+<td style="text-align: right;">5D</td>
+<td style="text-align: right;">+20%</td>
+<td style="text-align: right;">15,000</td>
+<td style="text-align: right;">0.1%</td>
+<td style="text-align: right;">0.16%</td>
+<td>0.0% (1991)</td>
+<td>0.43% (460)</td>
+<td>0.07% (1353)</td>
+<td>0.18% (2726)</td>
+</tr>
+<tr>
+<td style="text-align: right;">10D</td>
+<td style="text-align: right;">+5%</td>
+<td style="text-align: right;">14,925</td>
+<td style="text-align: right;">17.74%</td>
+<td style="text-align: right;">31.81%</td>
+<td>16.03% (1990)</td>
+<td>21.44% (457)</td>
+<td>17.72% (1343)</td>
+<td>17.19% (2693)</td>
+</tr>
+<tr>
+<td style="text-align: right;">10D</td>
+<td style="text-align: right;">+10%</td>
+<td style="text-align: right;">14,925</td>
+<td style="text-align: right;">4.44%</td>
+<td style="text-align: right;">8.23%</td>
+<td>4.17% (1990)</td>
+<td>6.13% (457)</td>
+<td>3.87% (1343)</td>
+<td>4.75% (2693)</td>
+</tr>
+<tr>
+<td style="text-align: right;">10D</td>
+<td style="text-align: right;">+15%</td>
+<td style="text-align: right;">14,925</td>
+<td style="text-align: right;">1.27%</td>
+<td style="text-align: right;">2.33%</td>
+<td>1.16% (1990)</td>
+<td>2.63% (457)</td>
+<td>1.27% (1343)</td>
+<td>1.3% (2693)</td>
+</tr>
+<tr>
+<td style="text-align: right;">10D</td>
+<td style="text-align: right;">+20%</td>
+<td style="text-align: right;">14,925</td>
+<td style="text-align: right;">0.41%</td>
+<td style="text-align: right;">0.72%</td>
+<td>0.3% (1990)</td>
+<td>1.31% (457)</td>
+<td>0.3% (1343)</td>
+<td>0.41% (2693)</td>
+</tr>
+<tr>
+<td style="text-align: right;">20D</td>
+<td style="text-align: right;">+5%</td>
+<td style="text-align: right;">14,775</td>
+<td style="text-align: right;">28.05%</td>
+<td style="text-align: right;">48.64%</td>
+<td>26.58% (1979)</td>
+<td>30.04% (456)</td>
+<td>26.3% (1323)</td>
+<td>30.4% (2671)</td>
+</tr>
+<tr>
+<td style="text-align: right;">20D</td>
+<td style="text-align: right;">+10%</td>
+<td style="text-align: right;">14,775</td>
+<td style="text-align: right;">11.55%</td>
+<td style="text-align: right;">20.05%</td>
+<td>10.86% (1979)</td>
+<td>13.38% (456)</td>
+<td>10.05% (1323)</td>
+<td>13.37% (2671)</td>
+</tr>
+<tr>
+<td style="text-align: right;">20D</td>
+<td style="text-align: right;">+15%</td>
+<td style="text-align: right;">14,775</td>
+<td style="text-align: right;">4.25%</td>
+<td style="text-align: right;">7.82%</td>
+<td>4.14% (1979)</td>
+<td>6.58% (456)</td>
+<td>3.85% (1323)</td>
+<td>5.24% (2671)</td>
+</tr>
+<tr>
+<td style="text-align: right;">20D</td>
+<td style="text-align: right;">+20%</td>
+<td style="text-align: right;">14,775</td>
+<td style="text-align: right;">1.78%</td>
+<td style="text-align: right;">3.08%</td>
+<td>1.41% (1979)</td>
+<td>3.07% (456)</td>
+<td>1.51% (1323)</td>
+<td>2.1% (2671)</td>
+</tr>
+<tr>
+<td style="text-align: right;">40D</td>
+<td style="text-align: right;">+5%</td>
+<td style="text-align: right;">14,475</td>
+<td style="text-align: right;">37.26%</td>
+<td style="text-align: right;">61.24%</td>
+<td>35.64% (1967)</td>
+<td>38.19% (453)</td>
+<td>36.07% (1292)</td>
+<td>38.57% (2598)</td>
+</tr>
+<tr>
+<td style="text-align: right;">40D</td>
+<td style="text-align: right;">+10%</td>
+<td style="text-align: right;">14,475</td>
+<td style="text-align: right;">21.66%</td>
+<td style="text-align: right;">35.27%</td>
+<td>20.59% (1967)</td>
+<td>19.87% (453)</td>
+<td>20.67% (1292)</td>
+<td>23.17% (2598)</td>
+</tr>
+<tr>
+<td style="text-align: right;">40D</td>
+<td style="text-align: right;">+15%</td>
+<td style="text-align: right;">14,475</td>
+<td style="text-align: right;">11.62%</td>
+<td style="text-align: right;">19.01%</td>
+<td>10.63% (1967)</td>
+<td>11.48% (453)</td>
+<td>10.29% (1292)</td>
+<td>12.59% (2598)</td>
+</tr>
+<tr>
+<td style="text-align: right;">40D</td>
+<td style="text-align: right;">+20%</td>
+<td style="text-align: right;">14,475</td>
+<td style="text-align: right;">6.47%</td>
+<td style="text-align: right;">10.38%</td>
+<td>6.25% (1967)</td>
+<td>6.84% (453)</td>
+<td>5.11% (1292)</td>
+<td>7.39% (2598)</td>
+</tr>
+<tr>
+<td style="text-align: right;">60D</td>
+<td style="text-align: right;">+5%</td>
+<td style="text-align: right;">14,175</td>
+<td style="text-align: right;">43.25%</td>
+<td style="text-align: right;">65.45%</td>
+<td>40.0% (1935)</td>
+<td>45.15% (423)</td>
+<td>44.49% (1270)</td>
+<td>42.63% (2536)</td>
+</tr>
+<tr>
+<td style="text-align: right;">60D</td>
+<td style="text-align: right;">+10%</td>
+<td style="text-align: right;">14,175</td>
+<td style="text-align: right;">29.02%</td>
+<td style="text-align: right;">43.83%</td>
+<td>26.82% (1935)</td>
+<td>30.02% (423)</td>
+<td>30.24% (1270)</td>
+<td>28.79% (2536)</td>
+</tr>
+<tr>
+<td style="text-align: right;">60D</td>
+<td style="text-align: right;">+15%</td>
+<td style="text-align: right;">14,175</td>
+<td style="text-align: right;">17.76%</td>
+<td style="text-align: right;">27.36%</td>
+<td>15.76% (1935)</td>
+<td>19.62% (423)</td>
+<td>19.21% (1270)</td>
+<td>18.26% (2536)</td>
+</tr>
+<tr>
+<td style="text-align: right;">60D</td>
+<td style="text-align: right;">+20%</td>
+<td style="text-align: right;">14,175</td>
+<td style="text-align: right;">10.75%</td>
+<td style="text-align: right;">16.51%</td>
+<td>9.61% (1935)</td>
+<td>11.11% (423)</td>
+<td>10.0% (1270)</td>
+<td>11.51% (2536)</td>
+</tr>
+</tbody>
+</table>
+<h2>2. Historical Rally Characteristics (20D / +10% Realized — Top 15 Features by Effect Size)</h2>
+<table>
+<thead>
+<tr>
+<th>Feature</th>
+<th>Core 12?</th>
+<th style="text-align: right;">Rally Median</th>
+<th style="text-align: right;">Non-Rally Median</th>
+<th style="text-align: right;">Hard Neg Median</th>
+<th style="text-align: right;">Cohen's d</th>
+<th style="text-align: right;">Mann-Whitney p</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>pct_from_52w_high</code></td>
+<td>Yes</td>
+<td style="text-align: right;">-13.4955</td>
+<td style="text-align: right;">-9.2145</td>
+<td style="text-align: right;">-4.3471</td>
+<td style="text-align: right;">-0.4084</td>
+<td style="text-align: right;">0.0</td>
+</tr>
+<tr>
+<td><code>bb_width</code></td>
+<td>No</td>
+<td style="text-align: right;">0.1169</td>
+<td style="text-align: right;">0.0922</td>
+<td style="text-align: right;">0.0876</td>
+<td style="text-align: right;">0.389</td>
+<td style="text-align: right;">0.0</td>
+</tr>
+<tr>
+<td><code>log_dollar_vol_20d</code></td>
+<td>No</td>
+<td style="text-align: right;">20.7807</td>
+<td style="text-align: right;">20.5357</td>
+<td style="text-align: right;">20.5842</td>
+<td style="text-align: right;">0.3117</td>
+<td style="text-align: right;">0.0</td>
+</tr>
+<tr>
+<td><code>ema_spread_pct</code></td>
+<td>Yes</td>
+<td style="text-align: right;">7.6136</td>
+<td style="text-align: right;">6.189</td>
+<td style="text-align: right;">7.8449</td>
+<td style="text-align: right;">0.3017</td>
+<td style="text-align: right;">0.0</td>
+</tr>
+<tr>
+<td><code>pct_from_20d_high</code></td>
+<td>Yes</td>
+<td style="text-align: right;">-4.7474</td>
+<td style="text-align: right;">-3.6913</td>
+<td style="text-align: right;">-2.1739</td>
+<td style="text-align: right;">-0.2635</td>
+<td style="text-align: right;">0.0</td>
+</tr>
+<tr>
+<td><code>pos_52w_range</code></td>
+<td>Yes</td>
+<td style="text-align: right;">0.6181</td>
+<td style="text-align: right;">0.6898</td>
+<td style="text-align: right;">0.8636</td>
+<td style="text-align: right;">-0.2118</td>
+<td style="text-align: right;">0.0</td>
+</tr>
+<tr>
+<td><code>obv_slope_60d</code></td>
+<td>Yes</td>
+<td style="text-align: right;">0.0005</td>
+<td style="text-align: right;">0.036</td>
+<td style="text-align: right;">0.1034</td>
+<td style="text-align: right;">-0.1833</td>
+<td style="text-align: right;">0.0</td>
+</tr>
+<tr>
+<td><code>ema_alignment_code</code></td>
+<td>Yes</td>
+<td style="text-align: right;">0.0</td>
+<td style="text-align: right;">1.0</td>
+<td style="text-align: right;">1.0</td>
+<td style="text-align: right;">-0.1827</td>
+<td style="text-align: right;">0.0</td>
+</tr>
+<tr>
+<td><code>yield_curve_10y2y</code></td>
+<td>No</td>
+<td style="text-align: right;">0.32</td>
+<td style="text-align: right;">0.17</td>
+<td style="text-align: right;">0.1</td>
+<td style="text-align: right;">0.1706</td>
+<td style="text-align: right;">0.0</td>
+</tr>
+<tr>
+<td><code>vix_level</code></td>
+<td>No</td>
+<td style="text-align: right;">16.64</td>
+<td style="text-align: right;">16.56</td>
+<td style="text-align: right;">16.27</td>
+<td style="text-align: right;">0.1683</td>
+<td style="text-align: right;">4.3e-05</td>
+</tr>
+<tr>
+<td><code>rsi_avg_20d</code></td>
+<td>Yes</td>
+<td style="text-align: right;">50.5096</td>
+<td style="text-align: right;">52.3969</td>
+<td style="text-align: right;">58.0319</td>
+<td style="text-align: right;">-0.1599</td>
+<td style="text-align: right;">0.0</td>
+</tr>
+<tr>
+<td><code>dff_level</code></td>
+<td>No</td>
+<td style="text-align: right;">4.33</td>
+<td style="text-align: right;">4.33</td>
+<td style="text-align: right;">4.58</td>
+<td style="text-align: right;">-0.1412</td>
+<td style="text-align: right;">0.0</td>
+</tr>
+<tr>
+<td><code>dgs10_level</code></td>
+<td>No</td>
+<td style="text-align: right;">4.29</td>
+<td style="text-align: right;">4.26</td>
+<td style="text-align: right;">4.25</td>
+<td style="text-align: right;">0.1356</td>
+<td style="text-align: right;">1e-06</td>
+</tr>
+<tr>
+<td><code>obv_slope_20d</code></td>
+<td>Yes</td>
+<td style="text-align: right;">-0.0025</td>
+<td style="text-align: right;">0.0349</td>
+<td style="text-align: right;">0.1487</td>
+<td style="text-align: right;">-0.1313</td>
+<td style="text-align: right;">1e-06</td>
+</tr>
+<tr>
+<td><code>higher_lows_freq_20d</code></td>
+<td>Yes</td>
+<td style="text-align: right;">0.55</td>
+<td style="text-align: right;">0.55</td>
+<td style="text-align: right;">0.6</td>
+<td style="text-align: right;">-0.1103</td>
+<td style="text-align: right;">6e-05</td>
+</tr>
+</tbody>
+</table>
+<h2>3. Unsupervised Pattern Discovery (PCA + 4 Clustering Methods)</h2>
+<ul>
+<li><strong>PCA Explained Variance (PC1–PC6):</strong> <code>[37.88, 15.95, 9.99, 8.12, 6.99, 4.27]</code></li>
+<li><strong>PC1 Top Loadings:</strong> <code>[('dist_ema50_pct', 0.425), ('dist_ema20_pct', 0.416), ('rsi_14', 0.347), ('mom_60d', 0.346), ('up_down_vol_ratio_20d', 0.319)]</code></li>
+<li><strong>Honest Separation Verdict:</strong> <strong>Weak-to-moderate continuous manifold (clusters overlap; do NOT treat as hard discrete buckets)</strong></li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>Method</th>
+<th style="text-align: right;">Clusters</th>
+<th style="text-align: right;">Noise %</th>
+<th style="text-align: right;">Silhouette</th>
+<th style="text-align: right;">Davies-Bouldin</th>
+<th style="text-align: right;">Calinski-Harabasz</th>
+<th style="text-align: right;">Val ARI</th>
+<th style="text-align: right;">Rally Chi² p</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>kmeans_k3</code></td>
+<td style="text-align: right;">3</td>
+<td style="text-align: right;">0.0%</td>
+<td style="text-align: right;">0.1944</td>
+<td style="text-align: right;">1.5403</td>
+<td style="text-align: right;">839.2</td>
+<td style="text-align: right;">0.6658</td>
+<td style="text-align: right;">0.0</td>
+</tr>
+<tr>
+<td><code>kmeans_k4</code></td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">0.0%</td>
+<td style="text-align: right;">0.1606</td>
+<td style="text-align: right;">1.7004</td>
+<td style="text-align: right;">687.8</td>
+<td style="text-align: right;">0.3831</td>
+<td style="text-align: right;">0.0</td>
+</tr>
+<tr>
+<td><code>kmeans_k5</code></td>
+<td style="text-align: right;">5</td>
+<td style="text-align: right;">0.0%</td>
+<td style="text-align: right;">0.1648</td>
+<td style="text-align: right;">1.6427</td>
+<td style="text-align: right;">614.1</td>
+<td style="text-align: right;">0.2222</td>
+<td style="text-align: right;">0.0</td>
+</tr>
+<tr>
+<td><code>kmeans_k6</code></td>
+<td style="text-align: right;">6</td>
+<td style="text-align: right;">0.0%</td>
+<td style="text-align: right;">0.1603</td>
+<td style="text-align: right;">1.6348</td>
+<td style="text-align: right;">554.4</td>
+<td style="text-align: right;">0.2391</td>
+<td style="text-align: right;">0.0</td>
+</tr>
+<tr>
+<td><code>gmm_k3</code></td>
+<td style="text-align: right;">3</td>
+<td style="text-align: right;">0.0%</td>
+<td style="text-align: right;">0.1371</td>
+<td style="text-align: right;">2.3122</td>
+<td style="text-align: right;">449.5</td>
+<td style="text-align: right;">0.7544</td>
+<td style="text-align: right;">0.0</td>
+</tr>
+<tr>
+<td><code>gmm_k4</code></td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">0.0%</td>
+<td style="text-align: right;">0.1212</td>
+<td style="text-align: right;">1.9124</td>
+<td style="text-align: right;">461.2</td>
+<td style="text-align: right;">0.5094</td>
+<td style="text-align: right;">0.0</td>
+</tr>
+<tr>
+<td><code>gmm_k5</code></td>
+<td style="text-align: right;">5</td>
+<td style="text-align: right;">0.0%</td>
+<td style="text-align: right;">0.1145</td>
+<td style="text-align: right;">1.8965</td>
+<td style="text-align: right;">418.1</td>
+<td style="text-align: right;">0.3234</td>
+<td style="text-align: right;">0.0</td>
+</tr>
+<tr>
+<td><code>gmm_k6</code></td>
+<td style="text-align: right;">6</td>
+<td style="text-align: right;">0.0%</td>
+<td style="text-align: right;">0.1059</td>
+<td style="text-align: right;">1.9603</td>
+<td style="text-align: right;">407.1</td>
+<td style="text-align: right;">0.4615</td>
+<td style="text-align: right;">0.0</td>
+</tr>
+<tr>
+<td><code>hierarchical_ward_k4</code></td>
+<td style="text-align: right;">4</td>
+<td style="text-align: right;">0.0%</td>
+<td style="text-align: right;">0.1482</td>
+<td style="text-align: right;">1.7177</td>
+<td style="text-align: right;">386.9</td>
+<td style="text-align: right;">None</td>
+<td style="text-align: right;">0.011996</td>
+</tr>
+<tr>
+<td><code>hdbscan_density</code></td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">100.0%</td>
+<td style="text-align: right;">None</td>
+<td style="text-align: right;">None</td>
+<td style="text-align: right;">None</td>
+<td style="text-align: right;">None</td>
+<td style="text-align: right;">None</td>
+</tr>
+</tbody>
+</table>
+<h3>Best K-Means Empirical Clusters (Train Centroid → Out-of-Sample Val Rally Rate)</h3>
+<table>
+<thead>
+<tr>
+<th style="text-align: right;">Cluster</th>
+<th>Empirical Label</th>
+<th style="text-align: right;">Train n</th>
+<th style="text-align: right;">Train Rally %</th>
+<th style="text-align: right;">Val n</th>
+<th style="text-align: right;">Val Rally %</th>
+<th style="text-align: right;">Val Avg 20D Ret %</th>
+<th style="text-align: right;">pos52w</th>
+<th style="text-align: right;">rng10d</th>
+<th style="text-align: right;">volContr</th>
+<th style="text-align: right;">RSI</th>
+<th style="text-align: right;">mom60d</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: right;">C0</td>
+<td>Base Building / Mid-Range</td>
+<td style="text-align: right;">3985</td>
+<td style="text-align: right;">9.51%</td>
+<td style="text-align: right;">1346</td>
+<td style="text-align: right;">11.29%</td>
+<td style="text-align: right;">1.94%</td>
+<td style="text-align: right;">0.68</td>
+<td style="text-align: right;">0.169</td>
+<td style="text-align: right;">0.923</td>
+<td style="text-align: right;">51.3</td>
+<td style="text-align: right;">2.26%</td>
+</tr>
+<tr>
+<td style="text-align: right;">C1</td>
+<td>Momentum / Trend Continuation</td>
+<td style="text-align: right;">2616</td>
+<td style="text-align: right;">9.02%</td>
+<td style="text-align: right;">771</td>
+<td style="text-align: right;">15.05%</td>
+<td style="text-align: right;">2.26%</td>
+<td style="text-align: right;">0.922</td>
+<td style="text-align: right;">0.202</td>
+<td style="text-align: right;">0.989</td>
+<td style="text-align: right;">65.7</td>
+<td style="text-align: right;">13.92%</td>
+</tr>
+<tr>
+<td style="text-align: right;">C2</td>
+<td>Mixed / Transitional Behavior</td>
+<td style="text-align: right;">2099</td>
+<td style="text-align: right;">14.82%</td>
+<td style="text-align: right;">508</td>
+<td style="text-align: right;">12.6%</td>
+<td style="text-align: right;">1.46%</td>
+<td style="text-align: right;">0.373</td>
+<td style="text-align: right;">0.248</td>
+<td style="text-align: right;">1.115</td>
+<td style="text-align: right;">37.6</td>
+<td style="text-align: right;">-7.31%</td>
+</tr>
+</tbody>
+</table>
+<h2>4. Engine B Model Comparison — Primary Target (20D / +10% Realized)</h2>
+<ul>
+<li><strong>Target:</strong> <code>realized_20d_10pct</code> | <strong>Train:</strong> <code>8,700</code> · <strong>Val:</strong> <code>2,625</code> · <strong>Untouched Test:</strong> <code>2,700</code> | <strong>Features:</strong> <code>41</code></li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>Model</th>
+<th>Calibrator</th>
+<th style="text-align: right;">Base %</th>
+<th style="text-align: right;">PR-AUC</th>
+<th style="text-align: right;">ROC-AUC</th>
+<th style="text-align: right;">Brier</th>
+<th style="text-align: right;">Brier Skill</th>
+<th style="text-align: right;">ECE</th>
+<th style="text-align: right;">Prec %</th>
+<th style="text-align: right;">Rec %</th>
+<th style="text-align: right;">F1</th>
+<th style="text-align: right;">FPR %</th>
+<th style="text-align: right;">Top-5 Prec %</th>
+<th style="text-align: right;">Top-5 Net Ret %</th>
+<th>Top-5 MFE / MAE</th>
+<th>Cal &gt; Base?</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>logistic_regression</code></td>
+<td>isotonic</td>
+<td style="text-align: right;">13.81%</td>
+<td style="text-align: right;">0.2359</td>
+<td style="text-align: right;">0.6582</td>
+<td style="text-align: right;">0.1166</td>
+<td style="text-align: right;">0.0203</td>
+<td style="text-align: right;">0.0073</td>
+<td style="text-align: right;">22.1%</td>
+<td style="text-align: right;">56.3%</td>
+<td style="text-align: right;">0.3172</td>
+<td style="text-align: right;">31.8%</td>
+<td style="text-align: right;">28.3%</td>
+<td style="text-align: right;">2.92%</td>
+<td>+13.68% / -9.7%</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><code>random_forest</code></td>
+<td>isotonic</td>
+<td style="text-align: right;">13.81%</td>
+<td style="text-align: right;">0.2154</td>
+<td style="text-align: right;">0.646</td>
+<td style="text-align: right;">0.116</td>
+<td style="text-align: right;">0.0257</td>
+<td style="text-align: right;">0.0124</td>
+<td style="text-align: right;">17.8%</td>
+<td style="text-align: right;">76.4%</td>
+<td style="text-align: right;">0.2892</td>
+<td style="text-align: right;">56.4%</td>
+<td style="text-align: right;">27.8%</td>
+<td style="text-align: right;">3.3%</td>
+<td>+12.37% / -8.74%</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><code>xgboost</code></td>
+<td>isotonic</td>
+<td style="text-align: right;">13.81%</td>
+<td style="text-align: right;">0.2124</td>
+<td style="text-align: right;">0.6162</td>
+<td style="text-align: right;">0.1165</td>
+<td style="text-align: right;">0.0215</td>
+<td style="text-align: right;">0.0095</td>
+<td style="text-align: right;">18.8%</td>
+<td style="text-align: right;">48.5%</td>
+<td style="text-align: right;">0.2706</td>
+<td style="text-align: right;">33.7%</td>
+<td style="text-align: right;">26.7%</td>
+<td style="text-align: right;">2.63%</td>
+<td>+12.02% / -9.0%</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><code>lightgbm</code></td>
+<td>isotonic</td>
+<td style="text-align: right;">13.81%</td>
+<td style="text-align: right;">0.2009</td>
+<td style="text-align: right;">0.6197</td>
+<td style="text-align: right;">0.1177</td>
+<td style="text-align: right;">0.0118</td>
+<td style="text-align: right;">0.0153</td>
+<td style="text-align: right;">18.9%</td>
+<td style="text-align: right;">48.8%</td>
+<td style="text-align: right;">0.2727</td>
+<td style="text-align: right;">33.5%</td>
+<td style="text-align: right;">22.8%</td>
+<td style="text-align: right;">2.22%</td>
+<td>+12.1% / -8.89%</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><code>baseline_stock_analyst_v1</code></td>
+<td>uncalibrated_score</td>
+<td style="text-align: right;">13.81%</td>
+<td style="text-align: right;">0.1123</td>
+<td style="text-align: right;">0.411</td>
+<td style="text-align: right;">0.4074</td>
+<td style="text-align: right;">-2.4214</td>
+<td style="text-align: right;">0.5032</td>
+<td style="text-align: right;">8.6%</td>
+<td style="text-align: right;">18.0%</td>
+<td style="text-align: right;">0.1165</td>
+<td style="text-align: right;">30.5%</td>
+<td style="text-align: right;">6.1%</td>
+<td style="text-align: right;">-0.57%</td>
+<td>+6.11% / -5.88%</td>
+<td>No</td>
+</tr>
+<tr>
+<td><code>baseline_article_12_rules</code></td>
+<td>uncalibrated_rule_count</td>
+<td style="text-align: right;">13.81%</td>
+<td style="text-align: right;">0.1144</td>
+<td style="text-align: right;">0.4064</td>
+<td style="text-align: right;">0.3692</td>
+<td style="text-align: right;">-2.1011</td>
+<td style="text-align: right;">0.44</td>
+<td style="text-align: right;">10.3%</td>
+<td style="text-align: right;">24.1%</td>
+<td style="text-align: right;">0.1442</td>
+<td style="text-align: right;">33.7%</td>
+<td style="text-align: right;">8.3%</td>
+<td style="text-align: right;">-0.88%</td>
+<td>+6.43% / -6.54%</td>
+<td>No</td>
+</tr>
+<tr>
+<td><code>baseline_climatology</code></td>
+<td>base_rate</td>
+<td style="text-align: right;">13.81%</td>
+<td style="text-align: right;">0.1381</td>
+<td style="text-align: right;">0.5</td>
+<td style="text-align: right;">0.1201</td>
+<td style="text-align: right;">-0.0084</td>
+<td style="text-align: right;">0.0317</td>
+<td style="text-align: right;">13.8%</td>
+<td style="text-align: right;">100.0%</td>
+<td style="text-align: right;">0.2428</td>
+<td style="text-align: right;">100.0%</td>
+<td style="text-align: right;">15.0%</td>
+<td style="text-align: right;">1.22%</td>
+<td>+7.3% / -5.62%</td>
+<td>No</td>
+</tr>
+</tbody>
+</table>
+<h2>5. Engine B Model Comparison — Secondary Target (10D / +5% Realized)</h2>
+<ul>
+<li><strong>Target:</strong> <code>realized_10d_5pct</code> | <strong>Train:</strong> <code>8,850</code> · <strong>Val:</strong> <code>2,775</code> · <strong>Untouched Test:</strong> <code>2,850</code> | <strong>Features:</strong> <code>41</code></li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>Model</th>
+<th>Calibrator</th>
+<th style="text-align: right;">Base %</th>
+<th style="text-align: right;">PR-AUC</th>
+<th style="text-align: right;">ROC-AUC</th>
+<th style="text-align: right;">Brier</th>
+<th style="text-align: right;">Brier Skill</th>
+<th style="text-align: right;">ECE</th>
+<th style="text-align: right;">Prec %</th>
+<th style="text-align: right;">Rec %</th>
+<th style="text-align: right;">F1</th>
+<th style="text-align: right;">FPR %</th>
+<th style="text-align: right;">Top-5 Prec %</th>
+<th style="text-align: right;">Top-5 Net Ret %</th>
+<th>Top-5 MFE / MAE</th>
+<th>Cal &gt; Base?</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>logistic_regression</code></td>
+<td>isotonic</td>
+<td style="text-align: right;">20.49%</td>
+<td style="text-align: right;">0.2827</td>
+<td style="text-align: right;">0.621</td>
+<td style="text-align: right;">0.1591</td>
+<td style="text-align: right;">0.0233</td>
+<td style="text-align: right;">0.0113</td>
+<td style="text-align: right;">30.8%</td>
+<td style="text-align: right;">30.3%</td>
+<td style="text-align: right;">0.3057</td>
+<td style="text-align: right;">17.5%</td>
+<td style="text-align: right;">33.2%</td>
+<td style="text-align: right;">0.98%</td>
+<td>+9.19% / -7.66%</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><code>random_forest</code></td>
+<td>isotonic</td>
+<td style="text-align: right;">20.49%</td>
+<td style="text-align: right;">0.276</td>
+<td style="text-align: right;">0.6149</td>
+<td style="text-align: right;">0.1591</td>
+<td style="text-align: right;">0.0234</td>
+<td style="text-align: right;">0.0087</td>
+<td style="text-align: right;">28.9%</td>
+<td style="text-align: right;">28.9%</td>
+<td style="text-align: right;">0.2891</td>
+<td style="text-align: right;">18.4%</td>
+<td style="text-align: right;">33.2%</td>
+<td style="text-align: right;">1.43%</td>
+<td>+8.83% / -6.6%</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><code>xgboost</code></td>
+<td>isotonic</td>
+<td style="text-align: right;">20.49%</td>
+<td style="text-align: right;">0.2778</td>
+<td style="text-align: right;">0.6058</td>
+<td style="text-align: right;">0.1611</td>
+<td style="text-align: right;">0.0111</td>
+<td style="text-align: right;">0.013</td>
+<td style="text-align: right;">30.1%</td>
+<td style="text-align: right;">32.4%</td>
+<td style="text-align: right;">0.3119</td>
+<td style="text-align: right;">19.4%</td>
+<td style="text-align: right;">30.0%</td>
+<td style="text-align: right;">1.17%</td>
+<td>+8.2% / -6.55%</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><code>lightgbm</code></td>
+<td>isotonic</td>
+<td style="text-align: right;">20.49%</td>
+<td style="text-align: right;">0.2984</td>
+<td style="text-align: right;">0.6176</td>
+<td style="text-align: right;">0.1592</td>
+<td style="text-align: right;">0.0231</td>
+<td style="text-align: right;">0.0115</td>
+<td style="text-align: right;">25.6%</td>
+<td style="text-align: right;">64.4%</td>
+<td style="text-align: right;">0.3665</td>
+<td style="text-align: right;">48.2%</td>
+<td style="text-align: right;">33.2%</td>
+<td style="text-align: right;">2.0%</td>
+<td>+8.64% / -6.13%</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td><code>baseline_stock_analyst_v1</code></td>
+<td>uncalibrated_score</td>
+<td style="text-align: right;">20.49%</td>
+<td style="text-align: right;">0.1845</td>
+<td style="text-align: right;">0.4569</td>
+<td style="text-align: right;">0.3835</td>
+<td style="text-align: right;">-1.3537</td>
+<td style="text-align: right;">0.4355</td>
+<td style="text-align: right;">16.7%</td>
+<td style="text-align: right;">23.1%</td>
+<td style="text-align: right;">0.1942</td>
+<td style="text-align: right;">29.6%</td>
+<td style="text-align: right;">14.2%</td>
+<td style="text-align: right;">-0.45%</td>
+<td>+4.12% / -4.44%</td>
+<td>No</td>
+</tr>
+<tr>
+<td><code>baseline_article_12_rules</code></td>
+<td>uncalibrated_rule_count</td>
+<td style="text-align: right;">20.49%</td>
+<td style="text-align: right;">0.1814</td>
+<td style="text-align: right;">0.4384</td>
+<td style="text-align: right;">0.3587</td>
+<td style="text-align: right;">-1.2019</td>
+<td style="text-align: right;">0.3866</td>
+<td style="text-align: right;">16.6%</td>
+<td style="text-align: right;">25.9%</td>
+<td style="text-align: right;">0.2019</td>
+<td style="text-align: right;">33.6%</td>
+<td style="text-align: right;">14.7%</td>
+<td style="text-align: right;">-0.33%</td>
+<td>+4.51% / -4.69%</td>
+<td>No</td>
+</tr>
+<tr>
+<td><code>baseline_climatology</code></td>
+<td>base_rate</td>
+<td style="text-align: right;">20.49%</td>
+<td style="text-align: right;">0.2049</td>
+<td style="text-align: right;">0.5</td>
+<td style="text-align: right;">0.1641</td>
+<td style="text-align: right;">-0.0074</td>
+<td style="text-align: right;">0.0347</td>
+<td style="text-align: right;">20.5%</td>
+<td style="text-align: right;">100.0%</td>
+<td style="text-align: right;">0.3401</td>
+<td style="text-align: right;">100.0%</td>
+<td style="text-align: right;">17.4%</td>
+<td style="text-align: right;">0.37%</td>
+<td>+4.82% / -4.16%</td>
+<td>No</td>
+</tr>
+</tbody>
+</table>
+<h2>6. Top 15 Exact TreeSHAP Features (20D / +10% Target)</h2>
+<p>| Rank | Feature | Mean |SHAP| | Mean Signed SHAP (Direction) |
+|---:|---|---:|---:|
+| 1 | <code>pct_from_52w_high</code> | 0.25697 | +0.11436 |
+| 2 | <code>bb_width</code> | 0.21737 | +0.08884 |
+| 3 | <code>log_dollar_vol_20d</code> | 0.20389 | +0.10904 |
+| 4 | <code>sector_delta_prebreakout_4w</code> | 0.14914 | +0.00616 |
+| 5 | <code>ema_spread_pct</code> | 0.10136 | +0.03503 |
+| 6 | <code>obv_slope_60d</code> | 0.0834 | +0.00507 |
+| 7 | <code>rs_spy_60d</code> | 0.08323 | -0.03958 |
+| 8 | <code>rs_spy_20d</code> | 0.07618 | +0.00185 |
+| 9 | <code>atr_contraction_10_50</code> | 0.07461 | -0.00522 |
+| 10 | <code>bb_width_pctile_120</code> | 0.06349 | +0.00304 |
+| 11 | <code>rsi_slope_5d</code> | 0.06272 | -0.00243 |
+| 12 | <code>dist_ema200_pct</code> | 0.05875 | +0.00144 |
+| 13 | <code>rs_spy_slope_20d</code> | 0.05785 | -0.03075 |
+| 14 | <code>mom_60d</code> | 0.05548 | +0.02138 |
+| 15 | <code>vcp_tightness_ratio</code> | 0.05188 | +0.00322 |</p>
+<h2>7. Historical Case Studies (Untouched Test Set)</h2>
+<ul>
+<li><strong>Successful Pre-Breakout:</strong> <code>AMD</code> on <code>2026-03-19</code> (Fwd 20D: <code>+35.87%</code>) — <code>charts/example_successful_prebreakout.png</code></li>
+<li><strong>Failed Pre-Breakout:</strong> <code>CRM</code> on <code>2026-10-22</code> (Fwd 20D: <code>-26.26%</code>) — <code>charts/example_failed_prebreakout.png</code></li>
+</ul>
+<h2>8. Generated Research Charts &amp; Live Engine B Persistence</h2>
+<ul>
+<li><code>charts/cluster_discovery.html</code> / <code>.png</code></li>
+<li><code>charts/sector_rotation_heatmap.html</code> / <code>.png</code></li>
+<li><code>charts/calibration_reliability.html</code> / <code>.png</code></li>
+<li><code>charts/shap_feature_importance.html</code> / <code>.png</code></li>
+<li><code>charts/example_successful_prebreakout.html</code> / <code>.png</code></li>
+<li><code>charts/example_failed_prebreakout.html</code> / <code>.png</code></li>
+<li><strong>Immutable Engine B <code>live_forward</code> Event Predictions Persisted:</strong> <code>10</code> rows in <code>breakout_event_predictions</code> (strictly separate from Engine A <code>predictions</code>).</li>
+<li><strong>Note on Sector Signals:</strong> All technical OBV/up-down volume signals are classified strictly as <em>observed accumulation-like behavior</em>, distinct from verified SEC 13F / Form 4 institutional filings.</li>
+</ul>
+</body>
+</html>

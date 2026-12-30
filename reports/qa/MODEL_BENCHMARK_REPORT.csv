@@ -1,0 +1,29 @@
+horizon_days,model,implemented,benchmarked,n_samples,n_directional_calls,mae_usd,rmse_usd,mape_pct,rmse_lr_pct,dir_acc_all_pct,dir_acc_calls_only_pct,ci_80_coverage_pct,mape_improvement_vs_unchanged_pct,beat_unchanged_pct,avg_cpu_ms,peak_mem_mb,selection_freq_pct,status
+1,baseline_unchanged,True,True,60,0,3.7284,6.813,1.073,1.518,,,86.7,0.0,,0.0,0.0,8.3,Benchmarked on CPU
+1,baseline_trend,True,True,60,19,3.6018,7.1142,1.038,1.487,56.7,57.9,81.7,3.29,55.0,0.82,0.014,30.0,Benchmarked on CPU
+1,arima,True,True,60,9,3.589,6.8063,1.1,1.641,53.3,55.6,85.0,-2.52,53.3,112.28,17.912,18.3,Benchmarked on CPU
+1,random_forest,True,True,60,10,3.7581,7.1241,1.075,1.555,48.3,50.0,85.0,-0.22,46.7,661.73,0.448,6.7,Benchmarked on CPU
+1,xgboost,True,True,60,16,3.869,7.409,1.105,1.634,45.0,43.8,86.7,-3.0,43.3,66.6,1.36,16.7,Benchmarked on CPU
+1,lightgbm,True,True,60,12,3.6441,7.3337,1.046,1.55,53.3,41.7,85.0,2.53,51.7,35.4,2.425,20.0,Benchmarked on CPU
+1,chronos_bolt,True,False,0,0,,,,,,,,,,,,0.0,Implemented optional adapter; chronos-forecasting not installed in CPU-only env
+5,baseline_unchanged,True,True,60,0,10.1811,17.7325,2.878,3.903,,,88.3,0.0,,0.0,0.0,13.3,Benchmarked on CPU
+5,baseline_trend,True,True,60,53,9.5046,15.3146,2.777,3.714,55.0,58.5,88.3,3.51,53.3,0.78,0.01,41.7,Benchmarked on CPU
+5,arima,True,True,60,39,9.2696,16.2309,2.709,3.744,58.3,66.7,85.0,5.88,56.7,91.78,0.429,11.7,Benchmarked on CPU
+5,random_forest,True,True,60,40,9.9563,17.5709,3.146,4.52,46.7,45.0,80.0,-9.31,46.7,645.28,0.427,3.3,Benchmarked on CPU
+5,xgboost,True,True,60,46,9.7423,17.8768,3.031,4.229,40.0,41.3,81.7,-5.32,38.3,64.37,0.265,11.7,Benchmarked on CPU
+5,lightgbm,True,True,60,46,10.1385,18.7139,3.202,4.451,38.3,39.1,78.3,-11.27,38.3,35.31,1.386,18.3,Benchmarked on CPU
+5,chronos_bolt,True,False,0,0,,,,,,,,,,,,0.0,Implemented optional adapter; chronos-forecasting not installed in CPU-only env
+10,baseline_unchanged,True,True,60,0,17.0117,31.1883,4.597,6.042,,,81.7,0.0,,0.0,0.0,13.3,Benchmarked on CPU
+10,baseline_trend,True,True,60,59,19.9563,33.1994,5.339,7.248,55.0,54.2,65.0,-16.14,41.7,0.79,0.01,28.3,Benchmarked on CPU
+10,arima,True,True,60,48,17.9721,32.1336,4.794,6.281,43.3,45.8,80.0,-4.29,40.0,95.29,0.431,16.7,Benchmarked on CPU
+10,random_forest,True,True,60,53,18.5737,31.832,5.149,6.601,48.3,45.3,81.7,-12.01,45.0,638.64,0.425,11.7,Benchmarked on CPU
+10,xgboost,True,True,60,53,18.1045,30.785,5.048,6.437,45.0,49.1,81.7,-9.81,41.7,64.77,0.265,20.0,Benchmarked on CPU
+10,lightgbm,True,True,60,56,18.4909,32.3289,5.053,6.47,48.3,48.2,81.7,-9.92,41.7,35.34,1.385,10.0,Benchmarked on CPU
+10,chronos_bolt,True,False,0,0,,,,,,,,,,,,0.0,Implemented optional adapter; chronos-forecasting not installed in CPU-only env
+20,baseline_unchanged,True,True,60,0,21.972,49.9386,5.484,8.077,,,81.7,0.0,,0.0,0.0,28.3,Benchmarked on CPU
+20,baseline_trend,True,True,60,58,27.1883,56.8465,7.609,10.276,50.0,50.0,73.3,-38.75,31.7,0.79,0.011,23.3,Benchmarked on CPU
+20,arima,True,True,60,56,24.0945,52.6072,5.8,8.29,51.7,53.6,80.0,-5.76,45.0,105.02,0.437,21.7,Benchmarked on CPU
+20,random_forest,True,True,60,53,27.1706,51.796,7.234,9.691,46.7,45.3,78.3,-31.92,31.7,640.23,0.422,8.3,Benchmarked on CPU
+20,xgboost,True,True,60,54,26.4551,50.5776,6.899,9.302,41.7,44.4,78.3,-25.8,28.3,65.34,0.385,5.0,Benchmarked on CPU
+20,lightgbm,True,True,60,53,26.9351,53.2209,6.885,9.43,48.3,52.8,80.0,-25.55,31.7,36.49,1.391,13.3,Benchmarked on CPU
+20,chronos_bolt,True,False,0,0,,,,,,,,,,,,0.0,Implemented optional adapter; chronos-forecasting not installed in CPU-only env

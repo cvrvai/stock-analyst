@@ -1,0 +1,83 @@
+# Daily Market Intelligence & Stock Watchlist Report — {{ report_date }}
+
+> **Research Only:** Evidence-based quantitative analysis, not investment advice or autonomous trade execution.
+> **Market Data Source:** `{{ data_source }}` | **Freshness:** `{{ data_freshness }}` | **Strategy:** `{{ strategy_version }}` | **Model:** `{{ model_version }}`
+
+## 1. Market Regime & Benchmarks
+
+- **Detected Regime:** **{{ market_intel.regime_label }}**
+- **Top Sectors (1M RS):** {{ market_intel.top_sectors | join(', ') }}
+- **Weakest Sectors (1M RS):** {{ market_intel.weakest_sectors | join(', ') }}
+
+| Benchmark | Symbol | Last | 1D % | 5D % | 1M % | 3M % | Above EMA 200 |
+|---|---|---:|---:|---:|---:|---:|---|
+{% for key, bm in market_intel.benchmarks.items() %}
+{% if bm.last is defined %}
+| {{ bm.name }} | `{{ bm.symbol }}` | {{ bm.last }} | {{ bm.chg_1d_pct }}% | {{ bm.chg_5d_pct }}% | {{ bm.chg_1m_pct }}% | {{ bm.chg_3m_pct }}% | {{ "Yes" if bm.above_ema200 else "No" }} |
+{% endif %}
+{% endfor %}
+
+{% if market_intel.macro %}
+### Macro Snapshot (FRED)
+| Indicator | Series | Latest | Prev | Delta | As Of |
+|---|---|---:|---:|---:|---|
+{% for k, m in market_intel.macro.items() %}
+{% if m.latest is defined %}
+| {{ m.name }} | `{{ m.series_id }}` | {{ m.latest }} | {{ m.previous }} | {{ m.delta }} | {{ m.as_of }} |
+{% endif %}
+{% endfor %}
+{% endif %}
+
+## 2. Sector Rotation (15 Sectors)
+
+| Rank | Sector | ETF | 1W % | 1M % | 3M % | RS vs S&P (1M) | Score |
+|---:|---|---|---:|---:|---:|---:|---:|
+{% for s in market_intel.sector_rotation %}
+| {{ loop.index }} | {{ s.sector }} | `{{ s.etf }}` | {{ s.chg_1w_pct }}% | {{ s.chg_1m_pct }}% | {{ s.chg_3m_pct }}% | {{ s.rel_strength_1m_pct }}% | {{ s.sector_score }} |
+{% endfor %}
+
+## 3. Qualifying Stock Watchlist (Up to 10 Setups)
+
+{% if watchlist %}
+| Ticker | Sector | Setup Category | Price | EMA 20 / 50 / 200 | SMA 20 / 50 / 200 | RSI | Proj RSI 10D (Model) | RVOL | Score | Entry Zone | Target Zone | Invalidation | Stop % | R:R | Risk |
+|---|---|---|---:|---|---|---:|---|---:|---:|---|---|---|---:|---:|---|
+{% for w in watchlist %}
+| **{{ w.ticker }}** | {{ w.sector }} | {{ w.setup_category_label }} | ${{ "%.2f"|format(w.current_price) }} | {{ "%.2f"|format(w.ema_20) }} / {{ "%.2f"|format(w.ema_50) }} / {{ "%.2f"|format(w.ema_200) }} | {{ ("%.2f"|format(w.sma_20)) if w.sma_20 is not none else "N/A" }} / {{ ("%.2f"|format(w.sma_50)) if w.sma_50 is not none else "N/A" }} / {{ ("%.2f"|format(w.sma_200)) if w.sma_200 is not none else "N/A" }} | {{ w.rsi_14 }} | {{ w.projected_rsi_10d if w.projected_rsi_10d is not none else "N/A" }}{% if w.projected_rsi_range %} ({{ w.projected_rsi_range }}){% endif %} · `{{ w.selected_model | default('N/A') }}` | {{ w.rvol_20 }}x | **{{ w.breakout_score }}** | ${{ w.entry_zone_low }}–${{ w.entry_zone_high }} | ${{ w.target_zone_low }}–${{ w.target_zone_high }} | ${{ w.invalidation_level }} | {{ w.stop_distance_pct | default('N/A') }}% | {{ w.risk_to_reward }}x | {{ w.risk_level }} |
+{% endfor %}
+{% else %}
+> **No Qualifying Setups:** {{ filter_explanation.zero_setup_notice }}
+{% endif %}
+
+### Applied Filters & Score Breakdown (Transparency)
+- **Scanned:** {{ filter_explanation.total_scanned }} stocks | **Passed Liquidity:** {{ filter_explanation.passed_liquidity_filters }} | **Above Threshold ({{ filter_explanation.min_qualifying_score }}):** {{ filter_explanation.qualifying_above_threshold }} | **Selected:** {{ filter_explanation.selected_count }} (max {{ filter_explanation.max_watchlist_size }}, max {{ filter_explanation.max_per_sector }}/sector)
+- **Weights:** Tech {{ filter_explanation.weights.technical_strength }}% · Breakout {{ filter_explanation.weights.breakout_readiness }}% · Vol {{ filter_explanation.weights.volume_confirmation }}% · Fund {{ filter_explanation.weights.fundamental_strength }}% · Sentiment {{ filter_explanation.weights.market_sentiment_catalysts }}% · Sector {{ filter_explanation.weights.sector_strength }}% · Risk {{ filter_explanation.weights.risk_assessment }}%
+- *Note: `Breakout Score` (0–100) is a ranking heuristic, strictly distinct from calibrated probability (`N/A` until out-of-sample calibrated).*
+
+## 4. Individual Setup Summaries
+{% for w in watchlist %}
+### {{ loop.index }}. {{ w.ticker }} — {{ w.company_name }} (`{{ w.sector }}`)
+- **Company vs. Setup:** {{ w.company_vs_setup }} | **Patterns:** {{ w.detected_patterns | join(', ') if w.detected_patterns else 'None' }}
+- **Supporting:** {{ w.supporting_conditions | join('; ') }}
+- **Contradicting / Risks:** {{ w.contradicting_conditions | join('; ') }}
+- **Invalidation:** {{ w.invalidation_conditions | join('; ') }}
+- **Report & Chart:** {% if w.stock_report_path %}[Stock Report](file:///{{ w.stock_report_path.replace('\\', '/') }}){% endif %} {% if w.chart_html_path %}| [Interactive Chart](file:///{{ w.chart_html_path.replace('\\', '/') }}){% endif %}
+
+{% endfor %}
+
+## 5. Continuous Prediction Evaluation Summary (Strictly Segregated by Origin)
+- **Newly Generated Live Forward Predictions Today:** {{ newly_generated_count }}
+- **Live Forward Ledger (`live_forward`):** Total {{ segregated.live_forward.total_predictions }} | Pending {{ segregated.live_forward.pending_predictions }} | Evaluated {{ segregated.live_forward.overall.n_evaluated }} | Invalidated {{ segregated.live_forward.overall.n_invalidated }} | Dir Acc (incl. inv) {{ segregated.live_forward.overall.including_invalidated_dir_acc_pct if segregated.live_forward.overall.including_invalidated_dir_acc_pct is not none else "N/A" }}% (`n={{ segregated.live_forward.overall.count }}`)
+- **Historical Replay Ledger (`historical_replay` — kept separate!):** Total {{ segregated.historical_replay.total_predictions }} | Evaluated {{ segregated.historical_replay.overall.n_evaluated }} | Invalidated {{ segregated.historical_replay.overall.n_invalidated }} | Dir Acc (eval only) {{ segregated.historical_replay.overall.evaluated_only_dir_acc_pct if segregated.historical_replay.overall.evaluated_only_dir_acc_pct is not none else "N/A" }}% (`n={{ segregated.historical_replay.overall.n_evaluated }}`) | Dir Acc (incl. inv) {{ segregated.historical_replay.overall.including_invalidated_dir_acc_pct if segregated.historical_replay.overall.including_invalidated_dir_acc_pct is not none else "N/A" }}% (`n={{ segregated.historical_replay.overall.count }}`) | Dir Calls Only {{ segregated.historical_replay.overall.directional_calls_only_acc_pct if segregated.historical_replay.overall.directional_calls_only_acc_pct is not none else "N/A" }}% (`n={{ segregated.historical_replay.overall.n_directional_calls }}`) | MAPE {{ segregated.historical_replay.overall.mape_pct if segregated.historical_replay.overall.mape_pct is not none else "N/A" }}%
+- **Historical Dashboard:** [prediction_history.html](../dashboard/prediction_history.html)
+
+{% if eval_summary.largest_errors %}
+### Largest Prediction Errors (Historical Replay Audit — separate from live)
+| Ticker | Horizon | Model | Pred Date | Predicted | Actual | Error % | Status | Dir |
+|---|---:|---|---|---:|---:|---:|---|---|
+{% for e in eval_summary.largest_errors %}
+| {{ e.ticker }} | {{ e.horizon_days }}D | `{{ e.selected_model }}` | {{ e.prediction_date }} | ${{ "%.2f"|format(e.predicted_price) }} | ${{ "%.2f"|format(e.actual_price) }} | {{ "%.2f"|format(e.pct_error) }}% | {{ e.status }} | {{ e.evaluation_result }} |
+{% endfor %}
+{% endif %}
+
+---
+*Data limitations: Free Yahoo Finance EOD/delayed feed; 1H history capped ~730 days; 4H bars aggregated from RTH sessions. Predictions are immutable records stored in persistent database.*

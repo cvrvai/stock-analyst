@@ -1,0 +1,723 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Daily Stock Analyst Report — 2026-12-29</title>
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; max-width: 1120px; margin: 2rem auto; padding: 0 1.25rem; color: #0f172a; line-height: 1.5; background: #fff; }
+  table { border-collapse: collapse; width: 100%; margin: 1rem 0; font-size: 0.88rem; display: block; overflow-x: auto; }
+  th, td { border: 1px solid #cbd5e1; padding: 0.45rem 0.6rem; text-align: left; white-space: nowrap; }
+  th { background: #f1f5f9; font-weight: 600; }
+  blockquote { border-left: 4px solid #2563eb; background: #eff6ff; padding: 0.6rem 1rem; margin: 1rem 0; }
+  code { background: #f1f5f9; padding: 0.1rem 0.3rem; border-radius: 4px; font-size: 0.85em; }
+  img { max-width: 100%; height: auto; border: 1px solid #e2e8f0; border-radius: 8px; margin: 0.75rem 0; }
+  h1, h2, h3 { color: #0f172a; }
+  hr { border: 0; border-top: 1px solid #e2e8f0; margin: 2rem 0; }
+</style>
+</head>
+<body>
+<h1>Daily Market Intelligence &amp; Stock Watchlist Report — 2026-12-29</h1>
+<blockquote>
+<p><strong>Research Only:</strong> Evidence-based quantitative analysis, not investment advice or autonomous trade execution.
+<strong>Market Data Source:</strong> <code>yfinance + SEC EDGAR + FRED</code> | <strong>Freshness:</strong> <code>end-of-day / delayed</code> | <strong>Strategy:</strong> <code>v1.0.0</code> | <strong>Model:</strong> <code>v1.0.0-cpu-ensemble</code></p>
+</blockquote>
+<h2>1. Market Regime &amp; Benchmarks</h2>
+<ul>
+<li><strong>Detected Regime:</strong> <strong>Bullish | Normal volatility | Risk-on</strong></li>
+<li><strong>Top Sectors (1M RS):</strong> Communication Services, Technology, Semiconductors</li>
+<li><strong>Weakest Sectors (1M RS):</strong> Materials, Beverages, Consumer Staples</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>Benchmark</th>
+<th>Symbol</th>
+<th style="text-align: right;">Last</th>
+<th style="text-align: right;">1D %</th>
+<th style="text-align: right;">5D %</th>
+<th style="text-align: right;">1M %</th>
+<th style="text-align: right;">3M %</th>
+<th>Above EMA 200</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>S&amp;P 500</td>
+<td><code>^GSPC</code></td>
+<td style="text-align: right;">7393.4</td>
+<td style="text-align: right;">-0.34%</td>
+<td style="text-align: right;">0.6%</td>
+<td style="text-align: right;">1.31%</td>
+<td style="text-align: right;">-3.62%</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td>Nasdaq-100</td>
+<td><code>^NDX</code></td>
+<td style="text-align: right;">27755.77</td>
+<td style="text-align: right;">-0.6%</td>
+<td style="text-align: right;">-0.51%</td>
+<td style="text-align: right;">3.85%</td>
+<td style="text-align: right;">-8.52%</td>
+<td>No</td>
+</tr>
+<tr>
+<td>Dow Jones Industrial Average</td>
+<td><code>^DJI</code></td>
+<td style="text-align: right;">50455.94</td>
+<td style="text-align: right;">-0.05%</td>
+<td style="text-align: right;">1.32%</td>
+<td style="text-align: right;">-0.63%</td>
+<td style="text-align: right;">-1.74%</td>
+<td>No</td>
+</tr>
+<tr>
+<td>Russell 2000</td>
+<td><code>^RUT</code></td>
+<td style="text-align: right;">2686.33</td>
+<td style="text-align: right;">-0.22%</td>
+<td style="text-align: right;">-0.35%</td>
+<td style="text-align: right;">-2.33%</td>
+<td style="text-align: right;">-4.33%</td>
+<td>No</td>
+</tr>
+<tr>
+<td>CBOE Volatility Index (VIX)</td>
+<td><code>^VIX</code></td>
+<td style="text-align: right;">15.55</td>
+<td style="text-align: right;">0.78%</td>
+<td style="text-align: right;">-8.53%</td>
+<td style="text-align: right;">-34.69%</td>
+<td style="text-align: right;">-4.83%</td>
+<td>No</td>
+</tr>
+<tr>
+<td>US Dollar Index (DXY)</td>
+<td><code>DX-Y.NYB</code></td>
+<td style="text-align: right;">106.75</td>
+<td style="text-align: right;">0.33%</td>
+<td style="text-align: right;">0.56%</td>
+<td style="text-align: right;">2.64%</td>
+<td style="text-align: right;">5.31%</td>
+<td>Yes</td>
+</tr>
+<tr>
+<td>WTI Crude Oil</td>
+<td><code>CL=F</code></td>
+<td style="text-align: right;">78.7</td>
+<td style="text-align: right;">-1.49%</td>
+<td style="text-align: right;">-3.95%</td>
+<td style="text-align: right;">-5.27%</td>
+<td style="text-align: right;">-11.95%</td>
+<td>No</td>
+</tr>
+<tr>
+<td>Gold Futures</td>
+<td><code>GC=F</code></td>
+<td style="text-align: right;">3559.0</td>
+<td style="text-align: right;">-1.22%</td>
+<td style="text-align: right;">-2.12%</td>
+<td style="text-align: right;">-2.21%</td>
+<td style="text-align: right;">-14.85%</td>
+<td>No</td>
+</tr>
+<tr>
+<td>US 10-Year Treasury Yield</td>
+<td><code>^TNX</code></td>
+<td style="text-align: right;">5.06</td>
+<td style="text-align: right;">0.56%</td>
+<td style="text-align: right;">1.08%</td>
+<td style="text-align: right;">2.59%</td>
+<td style="text-align: right;">-3.63%</td>
+<td>Yes</td>
+</tr>
+</tbody>
+</table>
+<h3>Macro Snapshot (FRED)</h3>
+<table>
+<thead>
+<tr>
+<th>Indicator</th>
+<th>Series</th>
+<th style="text-align: right;">Latest</th>
+<th style="text-align: right;">Prev</th>
+<th style="text-align: right;">Delta</th>
+<th>As Of</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Federal Funds Effective Rate</td>
+<td><code>DFF</code></td>
+<td style="text-align: right;">4.14</td>
+<td style="text-align: right;">4.14</td>
+<td style="text-align: right;">0.0</td>
+<td>2026-12-28</td>
+</tr>
+<tr>
+<td>US CPI All Urban Consumers</td>
+<td><code>CPIAUCSL</code></td>
+<td style="text-align: right;">337.196</td>
+<td style="text-align: right;">337.476</td>
+<td style="text-align: right;">-0.28</td>
+<td>2026-11-01</td>
+</tr>
+<tr>
+<td>10-Year Treasury Constant Maturity</td>
+<td><code>DGS10</code></td>
+<td style="text-align: right;">5.04</td>
+<td style="text-align: right;">5.04</td>
+<td style="text-align: right;">0.0</td>
+<td>2026-12-28</td>
+</tr>
+<tr>
+<td>10Y-2Y Treasury Spread</td>
+<td><code>T10Y2Y</code></td>
+<td style="text-align: right;">0.22</td>
+<td style="text-align: right;">0.19</td>
+<td style="text-align: right;">0.03</td>
+<td>2026-12-29</td>
+</tr>
+<tr>
+<td>WTI Crude Oil Spot (FRED)</td>
+<td><code>DCOILWTICO</code></td>
+<td style="text-align: right;">86.64</td>
+<td style="text-align: right;">84.47</td>
+<td style="text-align: right;">2.17</td>
+<td>2026-12-22</td>
+</tr>
+</tbody>
+</table>
+<h2>2. Sector Rotation (15 Sectors)</h2>
+<table>
+<thead>
+<tr>
+<th style="text-align: right;">Rank</th>
+<th>Sector</th>
+<th>ETF</th>
+<th style="text-align: right;">1W %</th>
+<th style="text-align: right;">1M %</th>
+<th style="text-align: right;">3M %</th>
+<th style="text-align: right;">RS vs S&amp;P (1M)</th>
+<th style="text-align: right;">Score</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: right;">1</td>
+<td>Communication Services</td>
+<td><code>XLC</code></td>
+<td style="text-align: right;">2.97%</td>
+<td style="text-align: right;">11.39%</td>
+<td style="text-align: right;">5.58%</td>
+<td style="text-align: right;">10.08%</td>
+<td style="text-align: right;">99.8</td>
+</tr>
+<tr>
+<td style="text-align: right;">2</td>
+<td>Technology</td>
+<td><code>XLK</code></td>
+<td style="text-align: right;">-0.4%</td>
+<td style="text-align: right;">7.58%</td>
+<td style="text-align: right;">-13.85%</td>
+<td style="text-align: right;">6.27%</td>
+<td style="text-align: right;">77.6</td>
+</tr>
+<tr>
+<td style="text-align: right;">3</td>
+<td>Semiconductors</td>
+<td><code>SMH</code></td>
+<td style="text-align: right;">-3.73%</td>
+<td style="text-align: right;">7.25%</td>
+<td style="text-align: right;">-24.49%</td>
+<td style="text-align: right;">5.94%</td>
+<td style="text-align: right;">71.1</td>
+</tr>
+<tr>
+<td style="text-align: right;">4</td>
+<td>Industrials</td>
+<td><code>XLI</code></td>
+<td style="text-align: right;">2.55%</td>
+<td style="text-align: right;">4.46%</td>
+<td style="text-align: right;">0.85%</td>
+<td style="text-align: right;">3.15%</td>
+<td style="text-align: right;">68.0</td>
+</tr>
+<tr>
+<td style="text-align: right;">5</td>
+<td>Real Estate</td>
+<td><code>XLRE</code></td>
+<td style="text-align: right;">2.98%</td>
+<td style="text-align: right;">4.01%</td>
+<td style="text-align: right;">10.33%</td>
+<td style="text-align: right;">2.7%</td>
+<td style="text-align: right;">66.6</td>
+</tr>
+<tr>
+<td style="text-align: right;">6</td>
+<td>Energy</td>
+<td><code>XLE</code></td>
+<td style="text-align: right;">4.44%</td>
+<td style="text-align: right;">2.98%</td>
+<td style="text-align: right;">0.99%</td>
+<td style="text-align: right;">1.67%</td>
+<td style="text-align: right;">64.2</td>
+</tr>
+<tr>
+<td style="text-align: right;">7</td>
+<td>Pharmaceuticals</td>
+<td><code>XPH</code></td>
+<td style="text-align: right;">-1.27%</td>
+<td style="text-align: right;">2.2%</td>
+<td style="text-align: right;">1.83%</td>
+<td style="text-align: right;">0.89%</td>
+<td style="text-align: right;">52.1</td>
+</tr>
+<tr>
+<td style="text-align: right;">8</td>
+<td>Utilities</td>
+<td><code>XLU</code></td>
+<td style="text-align: right;">2.37%</td>
+<td style="text-align: right;">0.87%</td>
+<td style="text-align: right;">12.07%</td>
+<td style="text-align: right;">-0.44%</td>
+<td style="text-align: right;">51.6</td>
+</tr>
+<tr>
+<td style="text-align: right;">9</td>
+<td>Consumer Discretionary</td>
+<td><code>XLY</code></td>
+<td style="text-align: right;">0.95%</td>
+<td style="text-align: right;">1.1%</td>
+<td style="text-align: right;">8.98%</td>
+<td style="text-align: right;">-0.21%</td>
+<td style="text-align: right;">50.5</td>
+</tr>
+<tr>
+<td style="text-align: right;">10</td>
+<td>Financial Services</td>
+<td><code>XLF</code></td>
+<td style="text-align: right;">2.35%</td>
+<td style="text-align: right;">-0.55%</td>
+<td style="text-align: right;">3.71%</td>
+<td style="text-align: right;">-1.86%</td>
+<td style="text-align: right;">45.2</td>
+</tr>
+<tr>
+<td style="text-align: right;">11</td>
+<td>Healthcare</td>
+<td><code>XLV</code></td>
+<td style="text-align: right;">2.27%</td>
+<td style="text-align: right;">-0.87%</td>
+<td style="text-align: right;">6.32%</td>
+<td style="text-align: right;">-2.18%</td>
+<td style="text-align: right;">43.6</td>
+</tr>
+<tr>
+<td style="text-align: right;">12</td>
+<td>Oil &amp; Gas</td>
+<td><code>XOP</code></td>
+<td style="text-align: right;">3.36%</td>
+<td style="text-align: right;">-1.52%</td>
+<td style="text-align: right;">-8.2%</td>
+<td style="text-align: right;">-2.83%</td>
+<td style="text-align: right;">42.3</td>
+</tr>
+<tr>
+<td style="text-align: right;">13</td>
+<td>Materials</td>
+<td><code>XLB</code></td>
+<td style="text-align: right;">2.7%</td>
+<td style="text-align: right;">-1.81%</td>
+<td style="text-align: right;">1.64%</td>
+<td style="text-align: right;">-3.12%</td>
+<td style="text-align: right;">40.0</td>
+</tr>
+<tr>
+<td style="text-align: right;">14</td>
+<td>Beverages</td>
+<td><code>PBJ</code></td>
+<td style="text-align: right;">1.42%</td>
+<td style="text-align: right;">-1.69%</td>
+<td style="text-align: right;">1.64%</td>
+<td style="text-align: right;">-3.0%</td>
+<td style="text-align: right;">38.6</td>
+</tr>
+<tr>
+<td style="text-align: right;">15</td>
+<td>Consumer Staples</td>
+<td><code>XLP</code></td>
+<td style="text-align: right;">1.18%</td>
+<td style="text-align: right;">-2.28%</td>
+<td style="text-align: right;">9.62%</td>
+<td style="text-align: right;">-3.59%</td>
+<td style="text-align: right;">35.6</td>
+</tr>
+</tbody>
+</table>
+<h2>3. Qualifying Stock Watchlist (Up to 10 Setups)</h2>
+<table>
+<thead>
+<tr>
+<th>Ticker</th>
+<th>Sector</th>
+<th>Setup Category</th>
+<th style="text-align: right;">Price</th>
+<th>EMA 20 / 50 / 200</th>
+<th style="text-align: right;">RSI</th>
+<th>Proj RSI 10D (Model)</th>
+<th style="text-align: right;">RVOL</th>
+<th style="text-align: right;">Score</th>
+<th>Entry Zone</th>
+<th>Target Zone</th>
+<th>Invalidation</th>
+<th style="text-align: right;">Stop %</th>
+<th style="text-align: right;">R:R</th>
+<th>Risk</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>EQIX</strong></td>
+<td>Real Estate</td>
+<td>Early watchlist candidate</td>
+<td style="text-align: right;">$1077.65</td>
+<td>1034.41 / 1022.48 / 996.62</td>
+<td style="text-align: right;">64.92</td>
+<td>64.92 (41.41–78.38) · <code>baseline_unchanged</code></td>
+<td style="text-align: right;">0.62x</td>
+<td style="text-align: right;"><strong>77.9</strong></td>
+<td>$1065.1–$1096.48</td>
+<td>$1127.86–$1165.52</td>
+<td>$1014.89</td>
+<td style="text-align: right;">5.82%</td>
+<td style="text-align: right;">1.1x</td>
+<td>Medium</td>
+</tr>
+<tr>
+<td><strong>MCD</strong></td>
+<td>Consumer Discretionary</td>
+<td>Early watchlist candidate</td>
+<td style="text-align: right;">$287.81</td>
+<td>281.74 / 273.40 / 272.15</td>
+<td style="text-align: right;">63.74</td>
+<td>69.13 (45.28–79.8) · <code>baseline_trend</code></td>
+<td style="text-align: right;">0.54x</td>
+<td style="text-align: right;"><strong>77.2</strong></td>
+<td>$285.48–$291.3</td>
+<td>$297.12–$304.11</td>
+<td>$276.17</td>
+<td style="text-align: right;">4.04%</td>
+<td style="text-align: right;">1.1x</td>
+<td>Low</td>
+</tr>
+<tr>
+<td><strong>PG</strong></td>
+<td>Consumer Staples</td>
+<td>Early watchlist candidate</td>
+<td style="text-align: right;">$175.35</td>
+<td>173.46 / 168.28 / 155.41</td>
+<td style="text-align: right;">59.17</td>
+<td>63.3 (40.13–76.45) · <code>baseline_trend</code></td>
+<td style="text-align: right;">0.68x</td>
+<td style="text-align: right;"><strong>74.8</strong></td>
+<td>$174.11–$177.21</td>
+<td>$180.31–$184.04</td>
+<td>$169.14</td>
+<td style="text-align: right;">3.54%</td>
+<td style="text-align: right;">1.1x</td>
+<td>Low</td>
+</tr>
+<tr>
+<td><strong>HON</strong></td>
+<td>Industrials</td>
+<td>Breakout preparation</td>
+<td style="text-align: right;">$234.90</td>
+<td>228.09 / 224.56 / 222.71</td>
+<td style="text-align: right;">59.63</td>
+<td>63.82 (44.88–74.73) · <code>baseline_trend</code></td>
+<td style="text-align: right;">0.46x</td>
+<td style="text-align: right;"><strong>74.7</strong></td>
+<td>$232.2–$238.94</td>
+<td>$245.68–$253.77</td>
+<td>$225.2</td>
+<td style="text-align: right;">4.13%</td>
+<td style="text-align: right;">1.53x</td>
+<td>Low</td>
+</tr>
+<tr>
+<td><strong>ABBV</strong></td>
+<td>Pharmaceuticals</td>
+<td>Early watchlist candidate</td>
+<td style="text-align: right;">$293.21</td>
+<td>288.92 / 285.38 / 257.10</td>
+<td style="text-align: right;">57.68</td>
+<td>57.68 (37.08–73.4) · <code>baseline_unchanged</code></td>
+<td style="text-align: right;">0.61x</td>
+<td style="text-align: right;"><strong>72.7</strong></td>
+<td>$290.3–$296.23</td>
+<td>$304.85–$313.58</td>
+<td>$278.66</td>
+<td style="text-align: right;">4.96%</td>
+<td style="text-align: right;">1.1x</td>
+<td>Low</td>
+</tr>
+<tr>
+<td><strong>ISRG</strong></td>
+<td>Healthcare</td>
+<td>Breakout preparation</td>
+<td style="text-align: right;">$436.40</td>
+<td>423.53 / 422.26 / 429.17</td>
+<td style="text-align: right;">57.7</td>
+<td>57.7 (38.39–72.86) · <code>baseline_unchanged</code></td>
+<td style="text-align: right;">0.5x</td>
+<td style="text-align: right;"><strong>68.9</strong></td>
+<td>$430.58–$445.13</td>
+<td>$459.68–$477.15</td>
+<td>$415.44</td>
+<td style="text-align: right;">4.8%</td>
+<td style="text-align: right;">1.53x</td>
+<td>Medium</td>
+</tr>
+<tr>
+<td><strong>KO</strong></td>
+<td>Beverages</td>
+<td>Breakout preparation</td>
+<td style="text-align: right;">$94.86</td>
+<td>94.31 / 93.68 / 86.11</td>
+<td style="text-align: right;">52.9</td>
+<td>37.96 (37.55–62.99) · <code>lightgbm</code></td>
+<td style="text-align: right;">0.51x</td>
+<td style="text-align: right;"><strong>68.0</strong></td>
+<td>$94.15–$95.93</td>
+<td>$97.71–$99.85</td>
+<td>$92.29</td>
+<td style="text-align: right;">2.71%</td>
+<td style="text-align: right;">1.53x</td>
+<td>Low</td>
+</tr>
+<tr>
+<td><strong>MNST</strong></td>
+<td>Beverages</td>
+<td>Early watchlist candidate</td>
+<td style="text-align: right;">$44.35</td>
+<td>44.03 / 44.36 / 43.31</td>
+<td style="text-align: right;">52.0</td>
+<td>52.0 (34.82–68.68) · <code>baseline_unchanged</code></td>
+<td style="text-align: right;">0.5x</td>
+<td style="text-align: right;"><strong>68.0</strong></td>
+<td>$43.85–$45.1</td>
+<td>$46.35–$47.85</td>
+<td>$42.55</td>
+<td style="text-align: right;">4.06%</td>
+<td style="text-align: right;">1.53x</td>
+<td>Low</td>
+</tr>
+<tr>
+<td><strong>NEM</strong></td>
+<td>Materials</td>
+<td>Early watchlist candidate</td>
+<td style="text-align: right;">$107.98</td>
+<td>107.43 / 109.50 / 107.88</td>
+<td style="text-align: right;">50.18</td>
+<td>51.68 (33.69–69.39) · <code>baseline_trend</code></td>
+<td style="text-align: right;">0.5x</td>
+<td style="text-align: right;"><strong>67.2</strong></td>
+<td>$106.23–$110.61</td>
+<td>$114.99–$120.25</td>
+<td>$101.67</td>
+<td style="text-align: right;">5.84%</td>
+<td style="text-align: right;">1.53x</td>
+<td>Medium</td>
+</tr>
+<tr>
+<td><strong>AAPL</strong></td>
+<td>Technology</td>
+<td>Early watchlist candidate</td>
+<td style="text-align: right;">$343.76</td>
+<td>342.20 / 342.15 / 316.52</td>
+<td style="text-align: right;">51.01</td>
+<td>51.01 (35.47–66.58) · <code>baseline_unchanged</code></td>
+<td style="text-align: right;">0.53x</td>
+<td style="text-align: right;"><strong>66.8</strong></td>
+<td>$340.49–$348.66</td>
+<td>$356.83–$366.63</td>
+<td>$332.0</td>
+<td style="text-align: right;">3.42%</td>
+<td style="text-align: right;">1.53x</td>
+<td>Low</td>
+</tr>
+</tbody>
+</table>
+<h3>Applied Filters &amp; Score Breakdown (Transparency)</h3>
+<ul>
+<li><strong>Scanned:</strong> 45 stocks | <strong>Passed Liquidity:</strong> 45 | <strong>Above Threshold (58.0):</strong> 24 | <strong>Selected:</strong> 10 (max 10, max 3/sector)</li>
+<li><strong>Weights:</strong> Tech 25% · Breakout 20% · Vol 15% · Fund 15% · Sentiment 10% · Sector 10% · Risk 5%</li>
+<li><em>Note: <code>Breakout Score</code> (0–100) is a ranking heuristic, strictly distinct from calibrated probability (<code>N/A</code> until out-of-sample calibrated).</em></li>
+</ul>
+<h2>4. Individual Setup Summaries</h2>
+<h3>1. EQIX — Equinix, Inc. (<code>Real Estate</code>)</h3>
+<ul>
+<li><strong>Company vs. Setup:</strong> Strong company &amp; constructive setup | <strong>Patterns:</strong> vcp, cup_and_handle, ascending_triangle, double_bottom</li>
+<li><strong>Supporting:</strong> EMA 20 &gt; EMA 50 &gt; EMA 200 (bullish alignment); Constructive RSI momentum (64.9); Positive MACD histogram; Detected pattern: Vcp; Detected pattern: Cup And Handle; Detected pattern: Ascending Triangle; Detected pattern: Double Bottom; Near breakout resistance $1088.23 (1.0% away)</li>
+<li><strong>Contradicting / Risks:</strong> Light participation (RVOL 0.62x); Rich valuation (Forward P/E 52.4x)</li>
+<li><strong>Invalidation:</strong> Daily close below $1014.89 (below support/ATR stop buffer); Breakdown below EMA 50 ($1022.48) on elevated volume; Broad market shift to Bearish / Risk-off regime</li>
+<li><strong>Report &amp; Chart:</strong> <a href="file:///F:/projects/trading bot/reports/stocks/2026-12-28_EQIX_report.md">Stock Report</a> | <a href="file:///F:/projects/trading bot/reports/charts/forecasts/EQIX_20261228_forecast.html">Interactive Chart</a></li>
+</ul>
+<h3>2. MCD — McDonald's Corporation (<code>Consumer Discretionary</code>)</h3>
+<ul>
+<li><strong>Company vs. Setup:</strong> Strong company &amp; constructive setup | <strong>Patterns:</strong> consolidation, vcp, double_bottom</li>
+<li><strong>Supporting:</strong> EMA 20 &gt; EMA 50 &gt; EMA 200 (bullish alignment); Recent Golden Cross (3d ago); Constructive RSI momentum (63.7); Trending ADX (25.5) with +DI &gt; -DI; Detected pattern: Vcp; Detected pattern: Double Bottom; EMA compression (3.3% spread) — potential expansion setup; Tight price consolidation</li>
+<li><strong>Contradicting / Risks:</strong> Negative MACD histogram; Light participation (RVOL 0.54x)</li>
+<li><strong>Invalidation:</strong> Daily close below $276.17 (below support/ATR stop buffer); Breakdown below EMA 50 ($273.40) on elevated volume; Broad market shift to Bearish / Risk-off regime</li>
+<li><strong>Report &amp; Chart:</strong> <a href="file:///F:/projects/trading bot/reports/stocks/2026-12-28_MCD_report.md">Stock Report</a> | <a href="file:///F:/projects/trading bot/reports/charts/forecasts/MCD_20261228_forecast.html">Interactive Chart</a></li>
+</ul>
+<h3>3. PG — The Procter &amp; Gamble Company (<code>Consumer Staples</code>)</h3>
+<ul>
+<li><strong>Company vs. Setup:</strong> Strong company &amp; constructive setup | <strong>Patterns:</strong> consolidation, vcp, double_bottom</li>
+<li><strong>Supporting:</strong> EMA 20 &gt; EMA 50 &gt; EMA 200 (bullish alignment); Constructive RSI momentum (59.2); Trending ADX (28.7) with +DI &gt; -DI; Detected pattern: Vcp; Detected pattern: Double Bottom; Tight price consolidation; Constructive pullback/retest to dynamic EMA support; Near breakout resistance $178.24 (1.6% away)</li>
+<li><strong>Contradicting / Risks:</strong> Negative MACD histogram; Light participation (RVOL 0.68x)</li>
+<li><strong>Invalidation:</strong> Daily close below $169.14 (below support/ATR stop buffer); Breakdown below EMA 50 ($168.28) on elevated volume; Broad market shift to Bearish / Risk-off regime</li>
+<li><strong>Report &amp; Chart:</strong> <a href="file:///F:/projects/trading bot/reports/stocks/2026-12-28_PG_report.md">Stock Report</a> | <a href="file:///F:/projects/trading bot/reports/charts/forecasts/PG_20261228_forecast.html">Interactive Chart</a></li>
+</ul>
+<h3>4. HON — Honeywell International Inc. (<code>Industrials</code>)</h3>
+<ul>
+<li><strong>Company vs. Setup:</strong> Strong company &amp; constructive setup | <strong>Patterns:</strong> double_bottom</li>
+<li><strong>Supporting:</strong> EMA 20 &gt; EMA 50 &gt; EMA 200 (bullish alignment); Recent Golden Cross (14d ago); Constructive RSI momentum (59.6); Positive MACD histogram; Detected pattern: Double Bottom; EMA compression (2.3% spread) — potential expansion setup; Near breakout resistance $238.45 (1.5% away); Rising 20-day OBV (accumulation)</li>
+<li><strong>Contradicting / Risks:</strong> Light participation (RVOL 0.46x); Declining earnings (-63.6% YoY)</li>
+<li><strong>Invalidation:</strong> Daily close below $225.20 (below support/ATR stop buffer); Breakdown below EMA 50 ($224.56) on elevated volume; Broad market shift to Bearish / Risk-off regime</li>
+<li><strong>Report &amp; Chart:</strong> <a href="file:///F:/projects/trading bot/reports/stocks/2026-12-28_HON_report.md">Stock Report</a> | <a href="file:///F:/projects/trading bot/reports/charts/forecasts/HON_20261228_forecast.html">Interactive Chart</a></li>
+</ul>
+<h3>5. ABBV — AbbVie Inc. (<code>Pharmaceuticals</code>)</h3>
+<ul>
+<li><strong>Company vs. Setup:</strong> Strong company &amp; constructive setup | <strong>Patterns:</strong> consolidation, vcp, descending_triangle, double_top, double_bottom</li>
+<li><strong>Supporting:</strong> EMA 20 &gt; EMA 50 &gt; EMA 200 (bullish alignment); Constructive RSI momentum (57.7); Positive MACD histogram; Detected pattern: Vcp; Detected pattern: Double Bottom; Tight price consolidation; Constructive pullback/retest to dynamic EMA support; Near breakout resistance $293.30 (0.0% away)</li>
+<li><strong>Contradicting / Risks:</strong> Bearish/caution pattern: Descending Triangle; Bearish/caution pattern: Double Top; Light participation (RVOL 0.61x)</li>
+<li><strong>Invalidation:</strong> Daily close below $278.66 (below support/ATR stop buffer); Breakdown below EMA 50 ($285.38) on elevated volume; Broad market shift to Bearish / Risk-off regime</li>
+<li><strong>Report &amp; Chart:</strong> <a href="file:///F:/projects/trading bot/reports/stocks/2026-12-28_ABBV_report.md">Stock Report</a> | <a href="file:///F:/projects/trading bot/reports/charts/forecasts/ABBV_20261228_forecast.html">Interactive Chart</a></li>
+</ul>
+<h3>6. ISRG — Intuitive Surgical, Inc. (<code>Healthcare</code>)</h3>
+<ul>
+<li><strong>Company vs. Setup:</strong> Strong company &amp; constructive setup | <strong>Patterns:</strong> consolidation, double_bottom</li>
+<li><strong>Supporting:</strong> Price above EMA 200; Constructive RSI momentum (57.7); Positive MACD histogram; Detected pattern: Double Bottom; EMA compression (1.6% spread) — potential expansion setup; Tight price consolidation; Near breakout resistance $446.81 (2.4% away); Rising 20-day OBV (accumulation)</li>
+<li><strong>Contradicting / Risks:</strong> Light participation (RVOL 0.50x); Declining earnings (-23.6% YoY)</li>
+<li><strong>Invalidation:</strong> Daily close below $415.44 (below support/ATR stop buffer); Breakdown below EMA 50 ($422.26) on elevated volume; Broad market shift to Bearish / Risk-off regime</li>
+<li><strong>Report &amp; Chart:</strong> <a href="file:///F:/projects/trading bot/reports/stocks/2026-12-28_ISRG_report.md">Stock Report</a> | <a href="file:///F:/projects/trading bot/reports/charts/forecasts/ISRG_20261228_forecast.html">Interactive Chart</a></li>
+</ul>
+<h3>7. KO — The Coca-Cola Company (<code>Beverages</code>)</h3>
+<ul>
+<li><strong>Company vs. Setup:</strong> Strong company &amp; constructive setup | <strong>Patterns:</strong> consolidation, vcp, double_top, double_bottom</li>
+<li><strong>Supporting:</strong> EMA 20 &gt; EMA 50 &gt; EMA 200 (bullish alignment); Constructive RSI momentum (52.9); Detected pattern: Vcp; Detected pattern: Double Bottom; Tight price consolidation; Constructive pullback/retest to dynamic EMA support; Near breakout resistance $97.71 (3.0% away); Solid revenue growth (7.4% YoY)</li>
+<li><strong>Contradicting / Risks:</strong> Negative MACD histogram; Bearish/caution pattern: Double Top; Light participation (RVOL 0.51x); Falling 20-day OBV (distribution)</li>
+<li><strong>Invalidation:</strong> Daily close below $92.29 (below support/ATR stop buffer); Breakdown below EMA 50 ($93.68) on elevated volume; Broad market shift to Bearish / Risk-off regime</li>
+<li><strong>Report &amp; Chart:</strong> <a href="file:///F:/projects/trading bot/reports/stocks/2026-12-28_KO_report.md">Stock Report</a> | <a href="file:///F:/projects/trading bot/reports/charts/forecasts/KO_20261228_forecast.html">Interactive Chart</a></li>
+</ul>
+<h3>8. MNST — Monster Beverage Corporation (<code>Beverages</code>)</h3>
+<ul>
+<li><strong>Company vs. Setup:</strong> Strong company &amp; constructive setup | <strong>Patterns:</strong> consolidation, double_top, double_bottom</li>
+<li><strong>Supporting:</strong> Price above EMA 200; Constructive RSI momentum (52.0); Positive MACD histogram; Detected pattern: Double Bottom; EMA compression (2.4% spread) — potential expansion setup; Tight price consolidation; Constructive pullback/retest to dynamic EMA support; Near breakout resistance $44.73 (0.9% away)</li>
+<li><strong>Contradicting / Risks:</strong> Bearish/caution pattern: Double Top; Light participation (RVOL 0.50x)</li>
+<li><strong>Invalidation:</strong> Daily close below $42.55 (below support/ATR stop buffer); Breakdown below EMA 50 ($44.36) on elevated volume; Broad market shift to Bearish / Risk-off regime</li>
+<li><strong>Report &amp; Chart:</strong> <a href="file:///F:/projects/trading bot/reports/stocks/2026-12-28_MNST_report.md">Stock Report</a> | <a href="file:///F:/projects/trading bot/reports/charts/forecasts/MNST_20261228_forecast.html">Interactive Chart</a></li>
+</ul>
+<h3>9. NEM — Newmont Corporation (<code>Materials</code>)</h3>
+<ul>
+<li><strong>Company vs. Setup:</strong> Strong company &amp; constructive setup | <strong>Patterns:</strong> None</li>
+<li><strong>Supporting:</strong> Price above EMA 200; Constructive RSI momentum (50.2); Positive MACD histogram; EMA compression (1.9% spread) — potential expansion setup; Constructive pullback/retest to dynamic EMA support; Near breakout resistance $111.53 (3.3% away); Rising 20-day OBV (accumulation); Strong revenue growth (15.2% YoY)</li>
+<li><strong>Contradicting / Risks:</strong> Light participation (RVOL 0.50x)</li>
+<li><strong>Invalidation:</strong> Daily close below $101.67 (below support/ATR stop buffer); Breakdown below EMA 50 ($109.50) on elevated volume; Broad market shift to Bearish / Risk-off regime</li>
+<li><strong>Report &amp; Chart:</strong> <a href="file:///F:/projects/trading bot/reports/stocks/2026-12-28_NEM_report.md">Stock Report</a> | <a href="file:///F:/projects/trading bot/reports/charts/forecasts/NEM_20261228_forecast.html">Interactive Chart</a></li>
+</ul>
+<h3>10. AAPL — Apple Inc. (<code>Technology</code>)</h3>
+<ul>
+<li><strong>Company vs. Setup:</strong> Strong company &amp; constructive setup | <strong>Patterns:</strong> None</li>
+<li><strong>Supporting:</strong> EMA 20 &gt; EMA 50 &gt; EMA 200 (bullish alignment); Constructive RSI momentum (51.0); Positive MACD histogram; Constructive pullback/retest to dynamic EMA support; Near breakout resistance $347.11 (1.0% away); Solid revenue growth (11.7% YoY); High operating margin (33.0%); Positive FCF ($105.66B)</li>
+<li><strong>Contradicting / Risks:</strong> Light participation (RVOL 0.53x); Falling 20-day OBV (distribution)</li>
+<li><strong>Invalidation:</strong> Daily close below $332.00 (below support/ATR stop buffer); Breakdown below EMA 50 ($342.15) on elevated volume; Broad market shift to Bearish / Risk-off regime</li>
+<li><strong>Report &amp; Chart:</strong> <a href="file:///F:/projects/trading bot/reports/stocks/2026-12-28_AAPL_report.md">Stock Report</a> | <a href="file:///F:/projects/trading bot/reports/charts/forecasts/AAPL_20261228_forecast.html">Interactive Chart</a></li>
+</ul>
+<h2>5. Continuous Prediction Evaluation Summary (Strictly Segregated by Origin)</h2>
+<ul>
+<li><strong>Newly Generated Live Forward Predictions Today:</strong> 40</li>
+<li><strong>Live Forward Ledger (<code>live_forward</code>):</strong> Total 80 | Pending 80 | Evaluated 0 | Invalidated 0 | Dir Acc (incl. inv) N/A% (<code>n=0</code>)</li>
+<li><strong>Historical Replay Ledger (<code>historical_replay</code> — kept separate!):</strong> Total 16 | Evaluated 11 | Invalidated 5 | Dir Acc (eval only) 27.3% (<code>n=11</code>) | Dir Acc (incl. inv) 31.2% (<code>n=16</code>) | Dir Calls Only 62.5% (<code>n=8</code>) | MAPE 6.0%</li>
+<li><strong>Historical Dashboard:</strong> <a href="../dashboard/prediction_history.html">prediction_history.html</a></li>
+</ul>
+<h3>Largest Prediction Errors (Historical Replay Audit — separate from live)</h3>
+<table>
+<thead>
+<tr>
+<th>Ticker</th>
+<th style="text-align: right;">Horizon</th>
+<th>Model</th>
+<th>Pred Date</th>
+<th style="text-align: right;">Predicted</th>
+<th style="text-align: right;">Actual</th>
+<th style="text-align: right;">Error %</th>
+<th>Status</th>
+<th>Dir</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>CAT</td>
+<td style="text-align: right;">5D</td>
+<td><code>baseline_trend</code></td>
+<td>2026-11-13</td>
+<td style="text-align: right;">$582.46</td>
+<td style="text-align: right;">$510.45</td>
+<td style="text-align: right;">14.11%</td>
+<td>invalidated</td>
+<td>Invalidated</td>
+</tr>
+<tr>
+<td>AVGO</td>
+<td style="text-align: right;">5D</td>
+<td><code>baseline_unchanged</code></td>
+<td>2026-11-13</td>
+<td style="text-align: right;">$346.37</td>
+<td style="text-align: right;">$303.85</td>
+<td style="text-align: right;">13.99%</td>
+<td>evaluated</td>
+<td>Incorrect</td>
+</tr>
+<tr>
+<td>JPM</td>
+<td style="text-align: right;">5D</td>
+<td><code>baseline_unchanged</code></td>
+<td>2026-11-13</td>
+<td style="text-align: right;">$346.19</td>
+<td style="text-align: right;">$310.53</td>
+<td style="text-align: right;">11.48%</td>
+<td>invalidated</td>
+<td>Invalidated</td>
+</tr>
+<tr>
+<td>META</td>
+<td style="text-align: right;">10D</td>
+<td><code>baseline_trend</code></td>
+<td>2026-09-25</td>
+<td style="text-align: right;">$797.53</td>
+<td style="text-align: right;">$718.12</td>
+<td style="text-align: right;">11.06%</td>
+<td>evaluated</td>
+<td>Incorrect</td>
+</tr>
+<tr>
+<td>JPM</td>
+<td style="text-align: right;">10D</td>
+<td><code>baseline_unchanged</code></td>
+<td>2026-11-13</td>
+<td style="text-align: right;">$346.19</td>
+<td style="text-align: right;">$322.31</td>
+<td style="text-align: right;">7.41%</td>
+<td>invalidated</td>
+<td>Invalidated</td>
+</tr>
+</tbody>
+</table>
+<hr />
+<p><em>Data limitations: Free Yahoo Finance EOD/delayed feed; 1H history capped ~730 days; 4H bars aggregated from RTH sessions. Predictions are immutable records stored in persistent database.</em></p>
+</body>
+</html>

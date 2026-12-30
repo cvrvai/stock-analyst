@@ -1,0 +1,59 @@
+# Research Extension — Pre-Breakout Pattern Discovery & Event Detection Configuration
+# NOTE: Production scoring weights in screening_rules.yaml (v1.0.0) are NOT modified here.
+
+research_version: "r1.1.0-nomacro-shadow"
+
+engine_b_candidate:
+  feature_profile: "F3_price_vol_sector_no_macro"
+  include_macro_features: false
+  shadow_mode: true
+  is_production: false
+
+horizons_days: [5, 10, 20, 40, 60]
+return_thresholds: [0.05, 0.10, 0.15, 0.20]
+
+primary_targets:
+  - { horizon: 10, threshold: 0.05, target_type: "realized" }
+  - { horizon: 20, threshold: 0.10, target_type: "realized" }
+  - { horizon: 20, threshold: 0.10, target_type: "clean_breakout" }
+
+clean_breakout_stop_pct: -0.08          # Stop-first ordering: must hit +tau before -8%
+
+splits:
+  train_frac: 0.60
+  val_frac: 0.20
+  # Remaining ~20% is untouched chronological holdout test set
+  min_purge_gap_days: 5                 # Always overridden to max(min_purge_gap_days, horizon)
+
+sampling:
+  panel_stride_days: 5                  # Sample every 5 trading days for fast, lower-overlap research panel
+  default_period: "5y"
+
+costs:
+  commission_bps_per_side: 5.0
+  slippage_bps_per_side: 10.0
+
+lifecycle_stages:
+  prep_min_pos_52w: 0.65                # Research hypothesis (not hardcoded prod rule)
+  prep_max_range_10d_vs_52w: 0.28
+  prep_max_vol_contraction_10_50: 0.92  # Declining/quiet volume during preparation
+  prep_min_higher_lows_20d: 0.45
+  confirm_min_rvol_20: 1.25             # Volume expansion reserved for Breakout Confirmation
+
+# Balanced 75-stock US research universe (5 liquid stocks x 15 sectors)
+research_75:
+  Technology: [MSFT, AAPL, CRM, ORCL, ADBE]
+  Semiconductors: [NVDA, AVGO, AMD, TXN, QCOM]
+  "Communication Services": [GOOGL, META, NFLX, TMUS, DIS]
+  Energy: [XOM, CVX, SLB, HAL, BKR]
+  "Oil & Gas": [COP, EOG, OXY, MPC, VLO]
+  "Financial Services": [JPM, GS, V, MA, BAC]
+  Healthcare: [UNH, TMO, ISRG, ABT, MDT]
+  Pharmaceuticals: [LLY, JNJ, ABBV, MRK, PFE]
+  "Consumer Staples": [PG, COST, WMT, CL, KMB]
+  Beverages: [KO, PEP, MNST, STZ, KDP]
+  "Consumer Discretionary": [AMZN, HD, MCD, LOW, BKNG]
+  Industrials: [CAT, GE, HON, UNP, DE]
+  Materials: [LIN, FCX, NEM, APD, ECL]
+  Utilities: [NEE, DUK, SO, AEP, SRE]
+  "Real Estate": [PLD, AMT, EQIX, SPG, O]

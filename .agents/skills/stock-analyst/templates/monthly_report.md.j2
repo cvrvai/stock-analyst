@@ -1,0 +1,48 @@
+# Monthly Model Evaluation & Governance Report — {{ report_date }}
+
+> **Governance Rule:** Production models and screening rules are **never** modified automatically. All recommendations below require explicit human approval after walk-forward validation.
+
+## 1. Executive Summary
+- **Total Immutable Predictions:** {{ eval_summary.total_predictions }}
+- **Evaluated Matured Predictions:** {{ eval_summary.overall.count }}
+- **Pending Predictions:** {{ eval_summary.pending_predictions }}
+- **Overall Directional Accuracy:** {{ eval_summary.overall.dir_acc_pct if eval_summary.overall.dir_acc_pct is not none else "N/A" }}%
+- **Overall MAE / RMSE / MAPE:** {{ eval_summary.overall.mae }} / {{ eval_summary.overall.rmse }} / {{ eval_summary.overall.mape_pct }}%
+- **Baseline Unchanged MAE / Trend MAE:** {{ eval_summary.overall.baseline_unchanged_mae }} / {{ eval_summary.overall.baseline_trend_mae }}
+- **Projected EMA 20 MAE / RSI MAE:** {{ eval_summary.overall.ema_20_mae }} / {{ eval_summary.overall.rsi_mae }}
+
+## 2. Accuracy by Forecast Horizon
+| Horizon | Evaluated | Dir Acc % | MAE | RMSE | MAPE % | CI80 Cov % | CI95 Cov % |
+|---|---:|---:|---:|---:|---:|---:|---:|
+{% for h, st in eval_summary.by_horizon.items() %}
+| {{ h }} | {{ st.count }} | {{ st.dir_acc_pct }} | {{ st.mae }} | {{ st.rmse }} | {{ st.mape_pct }} | {{ st.ci_80_coverage_pct }} | {{ st.ci_95_coverage_pct }} |
+{% endfor %}
+
+## 3. Accuracy by Model Version
+| Model Version | Evaluated | Dir Acc % | MAE | MAPE % | Beat Naive % |
+|---|---:|---:|---:|---:|---:|
+{% for mv, st in eval_summary.by_model.items() %}
+| `{{ mv }}` | {{ st.count }} | {{ st.dir_acc_pct }} | {{ st.mae }} | {{ st.mape_pct }} | {{ st.beat_unchanged_pct }} |
+{% endfor %}
+
+## 4. Accuracy by Strategy Version
+| Strategy Version | Evaluated | Dir Acc % | Breakout Prec % | False Breakout % |
+|---|---:|---:|---:|---:|
+{% for sv, st in eval_summary.by_strategy.items() %}
+| `{{ sv }}` | {{ st.count }} | {{ st.dir_acc_pct }} | {{ st.breakout_precision_pct }} | {{ st.false_breakout_rate_pct }} |
+{% endfor %}
+
+## 5. Accuracy by Market Regime
+| Market Regime | Evaluated | Dir Acc % | MAPE % |
+|---|---:|---:|---:|
+{% for rg, st in eval_summary.by_regime.items() %}
+| {{ rg }} | {{ st.count }} | {{ st.dir_acc_pct }} | {{ st.mape_pct }} |
+{% endfor %}
+
+## 6. Model Improvement Governance Recommendations
+{% for r in governance_recs %}
+### {{ loop.index }}. [{{ r.severity }}] {{ r.area }}
+- **Finding:** {{ r.finding }}
+- **Recommended Action:** {{ r.recommendation }}
+- **Approval Required:** {{ r.approval_required }}
+{% endfor %}

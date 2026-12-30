@@ -1,0 +1,123 @@
+# Standardized Technical Analysis Indicator Configuration
+# EMA 20, 50, and 200 are the ONLY default moving averages.
+
+moving_averages:
+  default_only: true
+  emas:
+    - name: ema_20
+      label: "EMA 20"
+      period: 20
+      source: close
+      color: "#F0B90B"
+      width: 2.0
+    - name: ema_50
+      label: "EMA 50"
+      period: 50
+      source: close
+      color: "#E83EAB"
+      width: 2.0
+    - name: ema_200
+      label: "EMA 200"
+      period: 200
+      source: close
+      color: "#B084F5"
+      width: 2.2
+  smas_enabled: true
+  smas_visible_by_default: false
+  smas_visible_in_png: false
+  smas:
+    - name: sma_20
+      label: "SMA 20"
+      period: 20
+      source: close
+      color: "#06B6D4"
+      width: 1.6
+    - name: sma_50
+      label: "SMA 50"
+      period: 50
+      source: close
+      color: "#3B82F6"
+      width: 1.6
+    - name: sma_200
+      label: "SMA 200"
+      period: 200
+      source: close
+      color: "#475569"
+      width: 1.8
+
+ema_conditions:
+  compression_spread_pct_threshold: 0.035   # (max - min) / close <= 3.5%
+  expansion_slope_pct_threshold: 0.008      # 5-bar EMA slope magnitude >= 0.8%
+  slope_lookback_bars: 5
+  pullback_distance_atr_threshold: 0.75     # price within 0.75 ATR of EMA
+  crossover_recent_bars: 15
+
+momentum:
+  rsi:
+    period: 14
+    overbought: 70
+    oversold: 30
+  macd:
+    fast: 12
+    slow: 26
+    signal: 9
+  stoch_rsi:
+    rsi_period: 14
+    stoch_period: 14
+    smooth_k: 3
+    smooth_d: 3
+  adx:
+    period: 14
+    trend_strength_threshold: 25
+  roc:
+    period: 12
+
+volatility:
+  atr:
+    period: 14
+  bollinger_bands:
+    period: 20
+    std_dev: 2.0
+    squeeze_percentile: 25
+  historical_volatility:
+    period: 20
+    annualization_factor: 252
+
+volume:
+  rvol:
+    lookback: 20
+    spike_threshold: 2.0
+    confirmation_threshold: 1.25
+  vwap:
+    rolling_window_daily: 20
+  divergence_lookback: 20
+
+timeframes:
+  - key: "1H"
+    role: "Entry timing and short-term momentum"
+    max_history_days: 730
+  - key: "4H"
+    role: "Breakout confirmation (aggregated from RTH 1H sessions)"
+    rth_sessions: ["09:30-13:30", "13:30-16:00"]
+  - key: "1D"
+    role: "Primary stock analysis timeframe"
+    primary: true
+    default_period: "3y"
+  - key: "1W"
+    role: "Long-term trend and market structure"
+    default_period: "5y"
+
+patterns:
+  pivot_left_bars: 4
+  pivot_right_bars: 4
+  sr_cluster_tolerance_pct: 0.02
+  breakout_min_rvol: 1.2
+  false_breakout_lookback: 3
+  consolidation_max_range_pct: 0.08
+  consolidation_window: 20
+  vcp_lookback: 60
+  vcp_min_contractions: 2
+  bull_flag_pole_min_pct: 0.10
+  bull_flag_pole_bars: 15
+  bull_flag_flag_bars: 12
+  double_pattern_tolerance_pct: 0.03

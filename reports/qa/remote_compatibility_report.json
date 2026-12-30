@@ -1,0 +1,73 @@
+{
+  "timestamp_utc": "2026-12-30T00:04:24.658737+00:00",
+  "cli_path_exists": true,
+  "checks": {
+    "session_1_cpu_write": {
+      "passed": true,
+      "ok": true,
+      "session": 1,
+      "cwd": "C:\\Users\\AIONE_~1\\AppData\\Local\\Temp\\sa_remote_s1_4na3inzr",
+      "cuda_env": "",
+      "prediction_id": "a1af396d-5c94-483c-adb2-92f52cd67b49",
+      "selected_model": "baseline_trend",
+      "html_bytes": 71771,
+      "png_valid_header": true,
+      "png_bytes": 286779
+    },
+    "chart_html_and_png": {
+      "passed": true,
+      "html_bytes": 71771,
+      "png_bytes": 286779
+    },
+    "session_2_persistence_verify": {
+      "passed": true,
+      "ok": true,
+      "session": 2,
+      "cwd": "C:\\Users\\AIONE_~1\\AppData\\Local\\Temp\\sa_remote_s2_enewyavl",
+      "found_session_1_id": true,
+      "origin_preserved": true,
+      "chart_integrity": {
+        "found": true,
+        "prediction_id": "a1af396d-5c94-483c-adb2-92f52cd67b49",
+        "html_sha256_match": true,
+        "png_sha256_match": true,
+        "valid": true
+      },
+      "immutability_trigger_blocked_update": true,
+      "live_spy_bars": 21,
+      "live_fred_rows": 5,
+      "dashboard_portable_relative_links": true,
+      "psycopg2_installed": true,
+      "failure_hook": {
+        "event": "automation_failure",
+        "job": "qa_failure_probe",
+        "status": "failed",
+        "recorded": true
+      }
+    },
+    "live_market_data": {
+      "passed": true,
+      "spy_bars": 21,
+      "fred_rows": 5
+    },
+    "portable_dashboard_links": {
+      "passed": true
+    },
+    "postgres_supabase_driver": {
+      "passed": true
+    },
+    "failure_notification_hook": {
+      "passed": true,
+      "event": "automation_failure",
+      "job": "qa_failure_probe",
+      "status": "failed",
+      "recorded": true
+    },
+    "secret_hygiene": {
+      "passed": true,
+      "leaks": []
+    }
+  },
+  "overall_passed": true,
+  "architecture_note": "Antigravity scheduled sidecars run locally on this Windows host (persistent local SQLite). For true stateless cloud remote automation (GitHub Actions / Cloud Run / VM), configure STOCK_ANALYST_DB_URL to PostgreSQL or Supabase (psycopg2 is already installed) and see references/remote_deployment.md."
+}

@@ -1,0 +1,37 @@
+# Local databases and caches
+data/*.db
+data/*.db-wal
+data/*.db-shm
+data/*.db.lock
+data/cache/
+data/*.parquet
+
+# Environment and secrets
+.env
+.env.local
+*.pem
+*.key
+
+# Python artifacts
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.coverage
+htmlcov/
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+
+# OS / editor artifacts
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Frontend dependencies and local DB backups
+node_modules/
+data/backups/
+web/frontend/dist/

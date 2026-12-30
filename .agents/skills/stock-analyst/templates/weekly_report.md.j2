@@ -1,0 +1,64 @@
+# Weekly Market Outlook & Evaluation Report — {{ report_date }}
+
+> **Research Only:** Evidence-based weekly review. Not autonomous trading advice.
+> **Market Regime:** **{{ market_intel.regime_label }}** | **Data Source:** `{{ data_source }}`
+
+## 1. Weekly Market Benchmarks
+
+| Benchmark | Last | 5D % | 1M % | 3M % | Above EMA 200 |
+|---|---:|---:|---:|---:|---|
+{% for key, bm in market_intel.benchmarks.items() %}
+{% if bm.last is defined %}
+| {{ bm.name }} | {{ bm.last }} | {{ bm.chg_5d_pct }}% | {{ bm.chg_1m_pct }}% | {{ bm.chg_3m_pct }}% | {{ "Yes" if bm.above_ema200 else "No" }} |
+{% endif %}
+{% endfor %}
+
+## 2. Sector Rotation Overview (15 Sectors)
+
+| Rank | Sector | ETF | 1W % | 1M % | 3M % | RS vs S&P (1M) |
+|---:|---|---|---:|---:|---:|---:|
+{% for s in market_intel.sector_rotation %}
+| {{ loop.index }} | {{ s.sector }} | `{{ s.etf }}` | {{ s.chg_1w_pct }}% | {{ s.chg_1m_pct }}% | {{ s.chg_3m_pct }}% | {{ s.rel_strength_1m_pct }}% |
+{% endfor %}
+
+## 3. Macro Economic Calendar Snapshot (FRED)
+| Indicator | Series | Latest | Delta | As Of |
+|---|---|---:|---:|---|
+{% for k, m in market_intel.macro.items() %}
+{% if m.latest is defined %}
+| {{ m.name }} | `{{ m.series_id }}` | {{ m.latest }} | {{ m.delta }} | {{ m.as_of }} |
+{% endif %}
+{% endfor %}
+
+## 4. Weekly Prediction Evaluation
+
+- **Total Predictions Tracked:** {{ eval_summary.total_predictions }} | **Pending:** {{ eval_summary.pending_predictions }}
+- **Overall Directional Accuracy:** {{ eval_summary.overall.dir_acc_pct if eval_summary.overall.dir_acc_pct is not none else "N/A" }}%
+- **Overall MAPE:** {{ eval_summary.overall.mape_pct if eval_summary.overall.mape_pct is not none else "N/A" }}%
+- **80% / 95% Interval Coverage:** {{ eval_summary.overall.ci_80_coverage_pct if eval_summary.overall.ci_80_coverage_pct is not none else "N/A" }}% / {{ eval_summary.overall.ci_95_coverage_pct if eval_summary.overall.ci_95_coverage_pct is not none else "N/A" }}%
+
+### Performance by Forecast Horizon
+| Horizon | Count | Dir Acc % | MAE ($) | RMSE ($) | MAPE % | Beat Naive % |
+|---|---:|---:|---:|---:|---:|---:|
+{% for h, st in eval_summary.by_horizon.items() %}
+| {{ h }} | {{ st.count }} | {{ st.dir_acc_pct }} | {{ st.mae }} | {{ st.rmse }} | {{ st.mape_pct }} | {{ st.beat_unchanged_pct }} |
+{% endfor %}
+
+### Performance by Sector
+| Sector | Count | Dir Acc % | MAPE % |
+|---|---:|---:|---:|
+{% for sec, st in eval_summary.by_sector.items() %}
+| {{ sec }} | {{ st.count }} | {{ st.dir_acc_pct }} | {{ st.mape_pct }} |
+{% endfor %}
+
+### Model Performance Comparison
+| Model Version | Count | Dir Acc % | MAE ($) | MAPE % | Baseline Unchanged MAE |
+|---|---:|---:|---:|---:|---:|
+{% for mv, st in eval_summary.by_model.items() %}
+| `{{ mv }}` | {{ st.count }} | {{ st.dir_acc_pct }} | {{ st.mae }} | {{ st.mape_pct }} | {{ st.baseline_unchanged_mae }} |
+{% endfor %}
+
+## 5. Governance Status (No Auto-Modifications)
+{% for r in governance_recs %}
+- **[{{ r.severity }}] {{ r.area }}:** {{ r.finding }} — *{{ r.recommendation }}* (Approval: {{ r.approval_required }})
+{% endfor %}

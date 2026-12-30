@@ -1,0 +1,167 @@
+# Configurable US Stock Universes
+# Includes 45-stock balanced core_multi_sector default (3 per sector x 15 sectors),
+# plus Dow 30, Nasdaq-100, S&P 500, Russell 2000 (dynamic Wikipedia/ETF loaders with fallbacks),
+# and custom watchlists.
+
+universes:
+  core_multi_sector:
+    description: "Balanced 45-stock US universe spanning all 15 target sectors (3 liquid leaders per sector)."
+    tickers:
+      # Technology
+      - { ticker: MSFT, sector: Technology }
+      - { ticker: AAPL, sector: Technology }
+      - { ticker: CRM, sector: Technology }
+      # Semiconductors
+      - { ticker: NVDA, sector: Semiconductors }
+      - { ticker: AVGO, sector: Semiconductors }
+      - { ticker: AMD, sector: Semiconductors }
+      # Communication Services
+      - { ticker: GOOGL, sector: "Communication Services" }
+      - { ticker: META, sector: "Communication Services" }
+      - { ticker: NFLX, sector: "Communication Services" }
+      # Energy
+      - { ticker: XOM, sector: Energy }
+      - { ticker: CVX, sector: Energy }
+      - { ticker: SLB, sector: Energy }
+      # Oil & Gas
+      - { ticker: COP, sector: "Oil & Gas" }
+      - { ticker: EOG, sector: "Oil & Gas" }
+      - { ticker: OXY, sector: "Oil & Gas" }
+      # Financial Services
+      - { ticker: JPM, sector: "Financial Services" }
+      - { ticker: GS, sector: "Financial Services" }
+      - { ticker: V, sector: "Financial Services" }
+      # Healthcare
+      - { ticker: UNH, sector: Healthcare }
+      - { ticker: TMO, sector: Healthcare }
+      - { ticker: ISRG, sector: Healthcare }
+      # Pharmaceuticals
+      - { ticker: LLY, sector: Pharmaceuticals }
+      - { ticker: JNJ, sector: Pharmaceuticals }
+      - { ticker: ABBV, sector: Pharmaceuticals }
+      # Consumer Staples
+      - { ticker: PG, sector: "Consumer Staples" }
+      - { ticker: COST, sector: "Consumer Staples" }
+      - { ticker: WMT, sector: "Consumer Staples" }
+      # Beverages
+      - { ticker: KO, sector: Beverages }
+      - { ticker: PEP, sector: Beverages }
+      - { ticker: MNST, sector: Beverages }
+      # Consumer Discretionary
+      - { ticker: AMZN, sector: "Consumer Discretionary" }
+      - { ticker: HD, sector: "Consumer Discretionary" }
+      - { ticker: MCD, sector: "Consumer Discretionary" }
+      # Industrials
+      - { ticker: CAT, sector: Industrials }
+      - { ticker: GE, sector: Industrials }
+      - { ticker: HON, sector: Industrials }
+      # Materials
+      - { ticker: LIN, sector: Materials }
+      - { ticker: FCX, sector: Materials }
+      - { ticker: NEM, sector: Materials }
+      # Utilities
+      - { ticker: NEE, sector: Utilities }
+      - { ticker: DUK, sector: Utilities }
+      - { ticker: SO, sector: Utilities }
+      # Real Estate
+      - { ticker: PLD, sector: "Real Estate" }
+      - { ticker: AMT, sector: "Real Estate" }
+      - { ticker: EQIX, sector: "Real Estate" }
+
+  dow30:
+    description: "Dow Jones Industrial Average 30 constituents (static fallback + live refresh)."
+    source: wikipedia_dow30
+    tickers:
+      - AAPL
+      - AMGN
+      - AMZN
+      - AXP
+      - BA
+      - CAT
+      - CRM
+      - CSCO
+      - CVX
+      - DIS
+      - GS
+      - HD
+      - HON
+      - IBM
+      - JNJ
+      - JPM
+      - KO
+      - MCD
+      - MMM
+      - MRK
+      - MSFT
+      - NKE
+      - NVDA
+      - PG
+      - SHW
+      - TRV
+      - UNH
+      - V
+      - VZ
+      - WMT
+
+  nasdaq100:
+    description: "Nasdaq-100 constituents (live Wikipedia loader with top-constituent fallback)."
+    source: wikipedia_nasdaq100
+    tickers:
+      - AAPL
+      - MSFT
+      - NVDA
+      - AVGO
+      - AMZN
+      - META
+      - GOOGL
+      - COST
+      - NFLX
+      - AMD
+      - PEP
+      - LIN
+      - TMUS
+      - QCOM
+      - TXN
+      - ISRG
+      - INTU
+      - AMAT
+      - BKNG
+      - GILD
+
+  sp500:
+    description: "S&P 500 constituents (live Wikipedia loader with core_multi_sector fallback)."
+    source: wikipedia_sp500
+    tickers: []
+
+  russell2000:
+    description: "Russell 2000 representative liquid small-cap tickers (configurable CSV/API override)."
+    source: static_smallcap_sample
+    tickers:
+      - CROX
+      - ELF
+      - CELH
+      - FN
+      - ATI
+      - MATX
+      - SFBS
+      - KTB
+      - HALO
+      - MOD
+      - POWL
+      - CVCO
+      - INSW
+      - MUSA
+      - RMBS
+
+  custom_watchlist:
+    description: "User-editable custom watchlist."
+    tickers:
+      - AAPL
+      - NVDA
+      - XOM
+      - JPM
+      - LLY
+      - KO
+      - CAT
+      - NEE
+      - PLD

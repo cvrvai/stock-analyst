@@ -1,0 +1,968 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Phase 11 Final Production Readiness Report</title>
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; max-width: 1120px; margin: 2rem auto; padding: 0 1.25rem; color: #0f172a; line-height: 1.5; background: #fff; }
+  table { border-collapse: collapse; width: 100%; margin: 1rem 0; font-size: 0.88rem; display: block; overflow-x: auto; }
+  th, td { border: 1px solid #cbd5e1; padding: 0.45rem 0.6rem; text-align: left; white-space: nowrap; }
+  th { background: #f1f5f9; font-weight: 600; }
+  blockquote { border-left: 4px solid #2563eb; background: #eff6ff; padding: 0.6rem 1rem; margin: 1rem 0; }
+  code { background: #f1f5f9; padding: 0.1rem 0.3rem; border-radius: 4px; font-size: 0.85em; }
+  img { max-width: 100%; height: auto; border: 1px solid #e2e8f0; border-radius: 8px; margin: 0.75rem 0; }
+  h1, h2, h3 { color: #0f172a; }
+  hr { border: 0; border-top: 1px solid #e2e8f0; margin: 2rem 0; }
+</style>
+</head>
+<body>
+<h1>Phase 11 — Final Production Readiness &amp; Quantitative Validation Report</h1>
+<blockquote>
+<p><strong>Generated (UTC):</strong> 2026-12-30T00:17:54 | <strong>Automation Status:</strong> <strong>NO Phase 12 automations created or activated</strong> (awaiting explicit approval).
+<strong>Production Scoring Weights:</strong> <code>v1.0.0</code> (<code>25/20/15/15/10/10/5</code>) — <strong>NOT modified.</strong></p>
+</blockquote>
+<h2>1. Implementation Status</h2>
+<table>
+<thead>
+<tr>
+<th>Component</th>
+<th>Path</th>
+<th>Status</th>
+<th>Test Results</th>
+<th>Remaining Issues</th>
+<th>Production Readiness</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Skill Definition &amp; Refs</td>
+<td><code>.agents/skills/stock-analyst/SKILL.md</code> + <code>references/*</code></td>
+<td>Implemented</td>
+<td>Verified</td>
+<td>Google AI Mode link unreachable (documented)</td>
+<td><strong>READY</strong></td>
+</tr>
+<tr>
+<td>Market Data Layer</td>
+<td><code>scripts/market_data.py</code></td>
+<td>Implemented</td>
+<td>Live SPY/FRED OK</td>
+<td>Free Yahoo feed is EOD/~15m delayed; 1H ~730d cap</td>
+<td><strong>READY WITH CONDITIONS</strong></td>
+</tr>
+<tr>
+<td>Technical Indicators &amp; Patterns</td>
+<td><code>scripts/indicators.py</code></td>
+<td>Implemented</td>
+<td>3/3 unit tests PASS</td>
+<td>Geometric patterns heuristic; tune on longer history</td>
+<td><strong>READY</strong></td>
+</tr>
+<tr>
+<td>Fundamentals &amp; Peer Val</td>
+<td><code>scripts/fundamentals.py</code></td>
+<td>Implemented</td>
+<td>Live verified</td>
+<td>SEC EDGAR fallback to yfinance when tag missing</td>
+<td><strong>READY</strong></td>
+</tr>
+<tr>
+<td>Market Intelligence</td>
+<td><code>scripts/market_intelligence.py</code></td>
+<td>Implemented</td>
+<td>Live verified</td>
+<td>15 sectors + 9 benchmarks + FRED CSV</td>
+<td><strong>READY</strong></td>
+</tr>
+<tr>
+<td>Screener &amp; Setup Categories</td>
+<td><code>scripts/screener.py</code></td>
+<td>Upgraded (Phase 11)</td>
+<td>Weak-vol &amp; risk tests PASS</td>
+<td>Raw score uncalibrated; weights unchanged</td>
+<td><strong>READY WITH CONDITIONS</strong></td>
+</tr>
+<tr>
+<td>Forecasting Engine (CPU-first)</td>
+<td><code>scripts/forecasting.py</code></td>
+<td>Upgraded (Phase 11)</td>
+<td>RSI invariance + derived EMA/RSI/MACD PASS</td>
+<td>ML models rarely beat naive baseline on short panels</td>
+<td><strong>READY WITH CONDITIONS</strong></td>
+</tr>
+<tr>
+<td>Chart Generator (Plotly + PNG)</td>
+<td><code>scripts/charts.py</code></td>
+<td>Upgraded (Phase 11)</td>
+<td>Visually verified</td>
+<td>Interactive HTML uses CDN Plotly JS</td>
+<td><strong>READY</strong></td>
+</tr>
+<tr>
+<td>Backtester &amp; Model Benchmark</td>
+<td><code>scripts/backtest.py</code></td>
+<td>Upgraded (Phase 11)</td>
+<td>Zero-leakage <code>t→t+1</code> PASS</td>
+<td>Survivorship bias (current constituents)</td>
+<td><strong>READY WITH CONDITIONS</strong></td>
+</tr>
+<tr>
+<td>Evaluation &amp; Governance</td>
+<td><code>scripts/evaluation.py</code></td>
+<td>Upgraded (Phase 11)</td>
+<td>3-view dir acc + origin segregation PASS</td>
+<td>Small live forward sample (<code>n=0</code> matured yet)</td>
+<td><strong>READY</strong></td>
+</tr>
+<tr>
+<td>Persistent Immutable Storage</td>
+<td><code>scripts/storage.py</code></td>
+<td>Upgraded (Phase 11)</td>
+<td>Trigger + SHA-256 tests PASS</td>
+<td>Local SQLite; hosted Postgres/Supabase optional for cloud</td>
+<td><strong>READY WITH CONDITIONS</strong></td>
+</tr>
+<tr>
+<td>Prediction History Dashboard</td>
+<td><code>scripts/dashboard.py</code></td>
+<td>Upgraded (Phase 11)</td>
+<td>Portable links + origin KPIs PASS</td>
+<td>Client-side filtering (fine for &lt;10k rows)</td>
+<td><strong>READY</strong></td>
+</tr>
+<tr>
+<td>Reports &amp; Templates</td>
+<td><code>scripts/reporting.py</code> + <code>templates/*</code></td>
+<td>Upgraded (Phase 11)</td>
+<td>MD/HTML/PDF generated</td>
+<td>PDF strips embedded PNG images</td>
+<td><strong>READY</strong></td>
+</tr>
+<tr>
+<td>Calendar &amp; Idempotency Gate</td>
+<td><code>scripts/automation_gate.py</code></td>
+<td>Implemented</td>
+<td>Holidays/early-close/1st-Sun PASS</td>
+<td>Not wired to live sidecars yet (Phase 12)</td>
+<td><strong>READY</strong></td>
+</tr>
+<tr>
+<td>Remote Verifier</td>
+<td><code>scripts/verify_remote.py</code></td>
+<td>Implemented</td>
+<td>2-session CPU test PASS</td>
+<td>Local simulation ≠ hosted cloud VM</td>
+<td><strong>READY WITH CONDITIONS</strong></td>
+</tr>
+</tbody>
+</table>
+<h2>2. Forecasting Model Benchmark (Stratified 15-Sector CPU Panel)</h2>
+<ul>
+<li><strong>Panel:</strong> <code>15</code> tickers (1 per all 15 US sectors) × <code>4</code> rolling OOS splits = <strong><code>n = 60</code></strong> samples per <code>(model, horizon)</code>.</li>
+<li><strong>Selection Criterion:</strong> Lowest out-of-sample RMSE per fold (<code>selection_freq_pct</code>).</li>
+<li><strong>Implemented vs. Benchmarked:</strong> 6 models benchmarked on CPU (<code>baseline_unchanged</code>, <code>baseline_trend</code>, <code>arima</code>, <code>random_forest</code>, <code>xgboost</code>, <code>lightgbm</code>). <code>chronos_bolt</code> is <strong>implemented as an optional adapter</strong> but <strong>NOT benchmarked</strong> (<code>chronos-forecasting</code> not installed in CPU-only env).</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th style="text-align: right;">Horizon</th>
+<th>Model</th>
+<th>Benchmarked</th>
+<th style="text-align: right;">n</th>
+<th style="text-align: right;">MAE ($)</th>
+<th style="text-align: right;">RMSE ($)</th>
+<th style="text-align: right;">MAPE (%)</th>
+<th style="text-align: right;">Dir Acc (All)</th>
+<th style="text-align: right;">Dir Acc (Calls)</th>
+<th style="text-align: right;">80% PI Cov</th>
+<th style="text-align: right;">vs Unchanged MAPE</th>
+<th style="text-align: right;">Beat Naive</th>
+<th style="text-align: right;">CPU ms</th>
+<th style="text-align: right;">Peak MB</th>
+<th style="text-align: right;">Select Freq</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td style="text-align: right;">1D</td>
+<td><code>baseline_unchanged</code></td>
+<td>Yes</td>
+<td style="text-align: right;">60</td>
+<td style="text-align: right;">3.7284</td>
+<td style="text-align: right;">6.813</td>
+<td style="text-align: right;">1.073</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">86.7</td>
+<td style="text-align: right;">0.0%</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">0.0</td>
+<td style="text-align: right;">0.0</td>
+<td style="text-align: right;">8.3%</td>
+</tr>
+<tr>
+<td style="text-align: right;">1D</td>
+<td><code>baseline_trend</code></td>
+<td>Yes</td>
+<td style="text-align: right;">60</td>
+<td style="text-align: right;">3.6018</td>
+<td style="text-align: right;">7.1142</td>
+<td style="text-align: right;">1.038</td>
+<td style="text-align: right;">56.7</td>
+<td style="text-align: right;">57.9</td>
+<td style="text-align: right;">81.7</td>
+<td style="text-align: right;">3.29%</td>
+<td style="text-align: right;">55.0%</td>
+<td style="text-align: right;">0.82</td>
+<td style="text-align: right;">0.014</td>
+<td style="text-align: right;">30.0%</td>
+</tr>
+<tr>
+<td style="text-align: right;">1D</td>
+<td><code>arima</code></td>
+<td>Yes</td>
+<td style="text-align: right;">60</td>
+<td style="text-align: right;">3.589</td>
+<td style="text-align: right;">6.8063</td>
+<td style="text-align: right;">1.1</td>
+<td style="text-align: right;">53.3</td>
+<td style="text-align: right;">55.6</td>
+<td style="text-align: right;">85.0</td>
+<td style="text-align: right;">-2.52%</td>
+<td style="text-align: right;">53.3%</td>
+<td style="text-align: right;">112.28</td>
+<td style="text-align: right;">17.912</td>
+<td style="text-align: right;">18.3%</td>
+</tr>
+<tr>
+<td style="text-align: right;">1D</td>
+<td><code>random_forest</code></td>
+<td>Yes</td>
+<td style="text-align: right;">60</td>
+<td style="text-align: right;">3.7581</td>
+<td style="text-align: right;">7.1241</td>
+<td style="text-align: right;">1.075</td>
+<td style="text-align: right;">48.3</td>
+<td style="text-align: right;">50.0</td>
+<td style="text-align: right;">85.0</td>
+<td style="text-align: right;">-0.22%</td>
+<td style="text-align: right;">46.7%</td>
+<td style="text-align: right;">661.73</td>
+<td style="text-align: right;">0.448</td>
+<td style="text-align: right;">6.7%</td>
+</tr>
+<tr>
+<td style="text-align: right;">1D</td>
+<td><code>xgboost</code></td>
+<td>Yes</td>
+<td style="text-align: right;">60</td>
+<td style="text-align: right;">3.869</td>
+<td style="text-align: right;">7.409</td>
+<td style="text-align: right;">1.105</td>
+<td style="text-align: right;">45.0</td>
+<td style="text-align: right;">43.8</td>
+<td style="text-align: right;">86.7</td>
+<td style="text-align: right;">-3.0%</td>
+<td style="text-align: right;">43.3%</td>
+<td style="text-align: right;">66.6</td>
+<td style="text-align: right;">1.36</td>
+<td style="text-align: right;">16.7%</td>
+</tr>
+<tr>
+<td style="text-align: right;">1D</td>
+<td><code>lightgbm</code></td>
+<td>Yes</td>
+<td style="text-align: right;">60</td>
+<td style="text-align: right;">3.6441</td>
+<td style="text-align: right;">7.3337</td>
+<td style="text-align: right;">1.046</td>
+<td style="text-align: right;">53.3</td>
+<td style="text-align: right;">41.7</td>
+<td style="text-align: right;">85.0</td>
+<td style="text-align: right;">2.53%</td>
+<td style="text-align: right;">51.7%</td>
+<td style="text-align: right;">35.4</td>
+<td style="text-align: right;">2.425</td>
+<td style="text-align: right;">20.0%</td>
+</tr>
+<tr>
+<td style="text-align: right;">1D</td>
+<td><code>chronos_bolt</code></td>
+<td>No</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">0.0%</td>
+</tr>
+<tr>
+<td style="text-align: right;">5D</td>
+<td><code>baseline_unchanged</code></td>
+<td>Yes</td>
+<td style="text-align: right;">60</td>
+<td style="text-align: right;">10.1811</td>
+<td style="text-align: right;">17.7325</td>
+<td style="text-align: right;">2.878</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">88.3</td>
+<td style="text-align: right;">0.0%</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">0.0</td>
+<td style="text-align: right;">0.0</td>
+<td style="text-align: right;">13.3%</td>
+</tr>
+<tr>
+<td style="text-align: right;">5D</td>
+<td><code>baseline_trend</code></td>
+<td>Yes</td>
+<td style="text-align: right;">60</td>
+<td style="text-align: right;">9.5046</td>
+<td style="text-align: right;">15.3146</td>
+<td style="text-align: right;">2.777</td>
+<td style="text-align: right;">55.0</td>
+<td style="text-align: right;">58.5</td>
+<td style="text-align: right;">88.3</td>
+<td style="text-align: right;">3.51%</td>
+<td style="text-align: right;">53.3%</td>
+<td style="text-align: right;">0.78</td>
+<td style="text-align: right;">0.01</td>
+<td style="text-align: right;">41.7%</td>
+</tr>
+<tr>
+<td style="text-align: right;">5D</td>
+<td><code>arima</code></td>
+<td>Yes</td>
+<td style="text-align: right;">60</td>
+<td style="text-align: right;">9.2696</td>
+<td style="text-align: right;">16.2309</td>
+<td style="text-align: right;">2.709</td>
+<td style="text-align: right;">58.3</td>
+<td style="text-align: right;">66.7</td>
+<td style="text-align: right;">85.0</td>
+<td style="text-align: right;">5.88%</td>
+<td style="text-align: right;">56.7%</td>
+<td style="text-align: right;">91.78</td>
+<td style="text-align: right;">0.429</td>
+<td style="text-align: right;">11.7%</td>
+</tr>
+<tr>
+<td style="text-align: right;">5D</td>
+<td><code>random_forest</code></td>
+<td>Yes</td>
+<td style="text-align: right;">60</td>
+<td style="text-align: right;">9.9563</td>
+<td style="text-align: right;">17.5709</td>
+<td style="text-align: right;">3.146</td>
+<td style="text-align: right;">46.7</td>
+<td style="text-align: right;">45.0</td>
+<td style="text-align: right;">80.0</td>
+<td style="text-align: right;">-9.31%</td>
+<td style="text-align: right;">46.7%</td>
+<td style="text-align: right;">645.28</td>
+<td style="text-align: right;">0.427</td>
+<td style="text-align: right;">3.3%</td>
+</tr>
+<tr>
+<td style="text-align: right;">5D</td>
+<td><code>xgboost</code></td>
+<td>Yes</td>
+<td style="text-align: right;">60</td>
+<td style="text-align: right;">9.7423</td>
+<td style="text-align: right;">17.8768</td>
+<td style="text-align: right;">3.031</td>
+<td style="text-align: right;">40.0</td>
+<td style="text-align: right;">41.3</td>
+<td style="text-align: right;">81.7</td>
+<td style="text-align: right;">-5.32%</td>
+<td style="text-align: right;">38.3%</td>
+<td style="text-align: right;">64.37</td>
+<td style="text-align: right;">0.265</td>
+<td style="text-align: right;">11.7%</td>
+</tr>
+<tr>
+<td style="text-align: right;">5D</td>
+<td><code>lightgbm</code></td>
+<td>Yes</td>
+<td style="text-align: right;">60</td>
+<td style="text-align: right;">10.1385</td>
+<td style="text-align: right;">18.7139</td>
+<td style="text-align: right;">3.202</td>
+<td style="text-align: right;">38.3</td>
+<td style="text-align: right;">39.1</td>
+<td style="text-align: right;">78.3</td>
+<td style="text-align: right;">-11.27%</td>
+<td style="text-align: right;">38.3%</td>
+<td style="text-align: right;">35.31</td>
+<td style="text-align: right;">1.386</td>
+<td style="text-align: right;">18.3%</td>
+</tr>
+<tr>
+<td style="text-align: right;">5D</td>
+<td><code>chronos_bolt</code></td>
+<td>No</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">0.0%</td>
+</tr>
+<tr>
+<td style="text-align: right;">10D</td>
+<td><code>baseline_unchanged</code></td>
+<td>Yes</td>
+<td style="text-align: right;">60</td>
+<td style="text-align: right;">17.0117</td>
+<td style="text-align: right;">31.1883</td>
+<td style="text-align: right;">4.597</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">81.7</td>
+<td style="text-align: right;">0.0%</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">0.0</td>
+<td style="text-align: right;">0.0</td>
+<td style="text-align: right;">13.3%</td>
+</tr>
+<tr>
+<td style="text-align: right;">10D</td>
+<td><code>baseline_trend</code></td>
+<td>Yes</td>
+<td style="text-align: right;">60</td>
+<td style="text-align: right;">19.9563</td>
+<td style="text-align: right;">33.1994</td>
+<td style="text-align: right;">5.339</td>
+<td style="text-align: right;">55.0</td>
+<td style="text-align: right;">54.2</td>
+<td style="text-align: right;">65.0</td>
+<td style="text-align: right;">-16.14%</td>
+<td style="text-align: right;">41.7%</td>
+<td style="text-align: right;">0.79</td>
+<td style="text-align: right;">0.01</td>
+<td style="text-align: right;">28.3%</td>
+</tr>
+<tr>
+<td style="text-align: right;">10D</td>
+<td><code>arima</code></td>
+<td>Yes</td>
+<td style="text-align: right;">60</td>
+<td style="text-align: right;">17.9721</td>
+<td style="text-align: right;">32.1336</td>
+<td style="text-align: right;">4.794</td>
+<td style="text-align: right;">43.3</td>
+<td style="text-align: right;">45.8</td>
+<td style="text-align: right;">80.0</td>
+<td style="text-align: right;">-4.29%</td>
+<td style="text-align: right;">40.0%</td>
+<td style="text-align: right;">95.29</td>
+<td style="text-align: right;">0.431</td>
+<td style="text-align: right;">16.7%</td>
+</tr>
+<tr>
+<td style="text-align: right;">10D</td>
+<td><code>random_forest</code></td>
+<td>Yes</td>
+<td style="text-align: right;">60</td>
+<td style="text-align: right;">18.5737</td>
+<td style="text-align: right;">31.832</td>
+<td style="text-align: right;">5.149</td>
+<td style="text-align: right;">48.3</td>
+<td style="text-align: right;">45.3</td>
+<td style="text-align: right;">81.7</td>
+<td style="text-align: right;">-12.01%</td>
+<td style="text-align: right;">45.0%</td>
+<td style="text-align: right;">638.64</td>
+<td style="text-align: right;">0.425</td>
+<td style="text-align: right;">11.7%</td>
+</tr>
+<tr>
+<td style="text-align: right;">10D</td>
+<td><code>xgboost</code></td>
+<td>Yes</td>
+<td style="text-align: right;">60</td>
+<td style="text-align: right;">18.1045</td>
+<td style="text-align: right;">30.785</td>
+<td style="text-align: right;">5.048</td>
+<td style="text-align: right;">45.0</td>
+<td style="text-align: right;">49.1</td>
+<td style="text-align: right;">81.7</td>
+<td style="text-align: right;">-9.81%</td>
+<td style="text-align: right;">41.7%</td>
+<td style="text-align: right;">64.77</td>
+<td style="text-align: right;">0.265</td>
+<td style="text-align: right;">20.0%</td>
+</tr>
+<tr>
+<td style="text-align: right;">10D</td>
+<td><code>lightgbm</code></td>
+<td>Yes</td>
+<td style="text-align: right;">60</td>
+<td style="text-align: right;">18.4909</td>
+<td style="text-align: right;">32.3289</td>
+<td style="text-align: right;">5.053</td>
+<td style="text-align: right;">48.3</td>
+<td style="text-align: right;">48.2</td>
+<td style="text-align: right;">81.7</td>
+<td style="text-align: right;">-9.92%</td>
+<td style="text-align: right;">41.7%</td>
+<td style="text-align: right;">35.34</td>
+<td style="text-align: right;">1.385</td>
+<td style="text-align: right;">10.0%</td>
+</tr>
+<tr>
+<td style="text-align: right;">10D</td>
+<td><code>chronos_bolt</code></td>
+<td>No</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">0.0%</td>
+</tr>
+<tr>
+<td style="text-align: right;">20D</td>
+<td><code>baseline_unchanged</code></td>
+<td>Yes</td>
+<td style="text-align: right;">60</td>
+<td style="text-align: right;">21.972</td>
+<td style="text-align: right;">49.9386</td>
+<td style="text-align: right;">5.484</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">81.7</td>
+<td style="text-align: right;">0.0%</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">0.0</td>
+<td style="text-align: right;">0.0</td>
+<td style="text-align: right;">28.3%</td>
+</tr>
+<tr>
+<td style="text-align: right;">20D</td>
+<td><code>baseline_trend</code></td>
+<td>Yes</td>
+<td style="text-align: right;">60</td>
+<td style="text-align: right;">27.1883</td>
+<td style="text-align: right;">56.8465</td>
+<td style="text-align: right;">7.609</td>
+<td style="text-align: right;">50.0</td>
+<td style="text-align: right;">50.0</td>
+<td style="text-align: right;">73.3</td>
+<td style="text-align: right;">-38.75%</td>
+<td style="text-align: right;">31.7%</td>
+<td style="text-align: right;">0.79</td>
+<td style="text-align: right;">0.011</td>
+<td style="text-align: right;">23.3%</td>
+</tr>
+<tr>
+<td style="text-align: right;">20D</td>
+<td><code>arima</code></td>
+<td>Yes</td>
+<td style="text-align: right;">60</td>
+<td style="text-align: right;">24.0945</td>
+<td style="text-align: right;">52.6072</td>
+<td style="text-align: right;">5.8</td>
+<td style="text-align: right;">51.7</td>
+<td style="text-align: right;">53.6</td>
+<td style="text-align: right;">80.0</td>
+<td style="text-align: right;">-5.76%</td>
+<td style="text-align: right;">45.0%</td>
+<td style="text-align: right;">105.02</td>
+<td style="text-align: right;">0.437</td>
+<td style="text-align: right;">21.7%</td>
+</tr>
+<tr>
+<td style="text-align: right;">20D</td>
+<td><code>random_forest</code></td>
+<td>Yes</td>
+<td style="text-align: right;">60</td>
+<td style="text-align: right;">27.1706</td>
+<td style="text-align: right;">51.796</td>
+<td style="text-align: right;">7.234</td>
+<td style="text-align: right;">46.7</td>
+<td style="text-align: right;">45.3</td>
+<td style="text-align: right;">78.3</td>
+<td style="text-align: right;">-31.92%</td>
+<td style="text-align: right;">31.7%</td>
+<td style="text-align: right;">640.23</td>
+<td style="text-align: right;">0.422</td>
+<td style="text-align: right;">8.3%</td>
+</tr>
+<tr>
+<td style="text-align: right;">20D</td>
+<td><code>xgboost</code></td>
+<td>Yes</td>
+<td style="text-align: right;">60</td>
+<td style="text-align: right;">26.4551</td>
+<td style="text-align: right;">50.5776</td>
+<td style="text-align: right;">6.899</td>
+<td style="text-align: right;">41.7</td>
+<td style="text-align: right;">44.4</td>
+<td style="text-align: right;">78.3</td>
+<td style="text-align: right;">-25.8%</td>
+<td style="text-align: right;">28.3%</td>
+<td style="text-align: right;">65.34</td>
+<td style="text-align: right;">0.385</td>
+<td style="text-align: right;">5.0%</td>
+</tr>
+<tr>
+<td style="text-align: right;">20D</td>
+<td><code>lightgbm</code></td>
+<td>Yes</td>
+<td style="text-align: right;">60</td>
+<td style="text-align: right;">26.9351</td>
+<td style="text-align: right;">53.2209</td>
+<td style="text-align: right;">6.885</td>
+<td style="text-align: right;">48.3</td>
+<td style="text-align: right;">52.8</td>
+<td style="text-align: right;">80.0</td>
+<td style="text-align: right;">-25.55%</td>
+<td style="text-align: right;">31.7%</td>
+<td style="text-align: right;">36.49</td>
+<td style="text-align: right;">1.391</td>
+<td style="text-align: right;">13.3%</td>
+</tr>
+<tr>
+<td style="text-align: right;">20D</td>
+<td><code>chronos_bolt</code></td>
+<td>No</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">0.0%</td>
+</tr>
+</tbody>
+</table>
+<h2>3. Backtesting Comparison (Original v1.0.0 vs. Filtered Variants vs. Benchmarks)</h2>
+<table>
+<thead>
+<tr>
+<th>Strategy</th>
+<th>Window</th>
+<th style="text-align: right;">Stocks</th>
+<th style="text-align: right;">Trades</th>
+<th style="text-align: right;">Total Ret</th>
+<th style="text-align: right;">CAGR</th>
+<th style="text-align: right;">Win Rate</th>
+<th style="text-align: right;">PF</th>
+<th style="text-align: right;">Sharpe</th>
+<th style="text-align: right;">Sortino</th>
+<th style="text-align: right;">Max DD</th>
+<th style="text-align: right;">Brk Prec</th>
+<th style="text-align: right;">Brk Recall</th>
+<th style="text-align: right;">False Brk</th>
+<th>Costs (bps)</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Original v1.0.0 (Score &gt;= 70, Unfiltered Vol)</td>
+<td>2022-10-31→2026-12-29</td>
+<td style="text-align: right;">45</td>
+<td style="text-align: right;">1889</td>
+<td style="text-align: right;">24.54%</td>
+<td style="text-align: right;">5.41%</td>
+<td style="text-align: right;">51.14%</td>
+<td style="text-align: right;">1.16</td>
+<td style="text-align: right;">0.26</td>
+<td style="text-align: right;">0.39</td>
+<td style="text-align: right;">-18.23%</td>
+<td style="text-align: right;">54.95%</td>
+<td style="text-align: right;">38.86%</td>
+<td style="text-align: right;">45.05%</td>
+<td>5.0+10.0</td>
+</tr>
+<tr>
+<td>Variant A (Score &gt;= 70 + RVOL &gt;= 1.25)</td>
+<td>2022-10-31→2026-12-29</td>
+<td style="text-align: right;">45</td>
+<td style="text-align: right;">498</td>
+<td style="text-align: right;">52.19%</td>
+<td style="text-align: right;">10.62%</td>
+<td style="text-align: right;">55.82%</td>
+<td style="text-align: right;">1.37</td>
+<td style="text-align: right;">0.62</td>
+<td style="text-align: right;">0.91</td>
+<td style="text-align: right;">-12.27%</td>
+<td style="text-align: right;">60.64%</td>
+<td style="text-align: right;">11.31%</td>
+<td style="text-align: right;">39.36%</td>
+<td>5.0+10.0</td>
+</tr>
+<tr>
+<td>Variant B (Score &gt;= 70 + Bull EMA + Non-Sideways)</td>
+<td>2022-10-31→2026-12-29</td>
+<td style="text-align: right;">45</td>
+<td style="text-align: right;">1344</td>
+<td style="text-align: right;">28.94%</td>
+<td style="text-align: right;">6.3%</td>
+<td style="text-align: right;">51.34%</td>
+<td style="text-align: right;">1.18</td>
+<td style="text-align: right;">0.37</td>
+<td style="text-align: right;">0.57</td>
+<td style="text-align: right;">-14.36%</td>
+<td style="text-align: right;">55.36%</td>
+<td style="text-align: right;">27.85%</td>
+<td style="text-align: right;">44.64%</td>
+<td>5.0+10.0</td>
+</tr>
+<tr>
+<td>Variant C (Score &gt;= 70 + RVOL &gt;= 1.25 + Bull EMA + Non-Sideways)</td>
+<td>2022-10-31→2026-12-29</td>
+<td style="text-align: right;">45</td>
+<td style="text-align: right;">330</td>
+<td style="text-align: right;">31.22%</td>
+<td style="text-align: right;">6.75%</td>
+<td style="text-align: right;">54.24%</td>
+<td style="text-align: right;">1.41</td>
+<td style="text-align: right;">0.55</td>
+<td style="text-align: right;">0.84</td>
+<td style="text-align: right;">-11.98%</td>
+<td style="text-align: right;">59.7%</td>
+<td style="text-align: right;">7.38%</td>
+<td style="text-align: right;">40.3%</td>
+<td>5.0+10.0</td>
+</tr>
+<tr>
+<td>Benchmark: SPY Buy &amp; Hold</td>
+<td>2022-10-31→2026-12-29</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">99.99%</td>
+<td style="text-align: right;">18.12%</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">1.13</td>
+<td style="text-align: right;">1.58</td>
+<td style="text-align: right;">-18.76%</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td>0.0+0.0</td>
+</tr>
+<tr>
+<td>Benchmark: Equal-Weight Universe</td>
+<td>2022-10-31→2026-12-29</td>
+<td style="text-align: right;">45</td>
+<td style="text-align: right;">1</td>
+<td style="text-align: right;">134.17%</td>
+<td style="text-align: right;">22.69%</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">1.61</td>
+<td style="text-align: right;">2.23</td>
+<td style="text-align: right;">-15.49%</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td style="text-align: right;">—</td>
+<td>0.0+0.0</td>
+</tr>
+</tbody>
+</table>
+<h2>4. Prediction History Audit (Strictly Segregated by Origin)</h2>
+<ul>
+<li><strong>Immutable Chart SHA-256 Integrity Check:</strong> <code>56/56</code> passed (<code>0</code> missing/mismatch).</li>
+<li><strong>Denominator Definitions:</strong></li>
+<li><code>Dir Acc (Eval Only)</code> = correct / <code>n_evaluated</code> (excludes invalidated setups).</li>
+<li><code>Dir Acc (Incl. Inv)</code> = correct / (<code>n_evaluated</code> + <code>n_invalidated</code>).</li>
+<li><code>Dir Calls Only</code> = correct / <code>n_directional_calls</code> (excludes <code>Neutral</code> / unchanged-price predictions).</li>
+</ul>
+<table>
+<thead>
+<tr>
+<th>Origin</th>
+<th style="text-align: right;">Total</th>
+<th style="text-align: right;">Pending</th>
+<th style="text-align: right;">Matured</th>
+<th style="text-align: right;">Eval</th>
+<th style="text-align: right;">Inv</th>
+<th style="text-align: right;">Dir Calls</th>
+<th style="text-align: right;">Dir Acc (Eval Only)</th>
+<th style="text-align: right;">Dir Acc (Incl. Inv)</th>
+<th style="text-align: right;">Dir Calls Only</th>
+<th style="text-align: right;">MAE ($)</th>
+<th style="text-align: right;">RMSE ($)</th>
+<th style="text-align: right;">MAPE (%)</th>
+<th>Best Model</th>
+<th>Worst Model</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>historical_backtest</code></td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">N/A</td>
+<td style="text-align: right;">N/A</td>
+<td style="text-align: right;">N/A</td>
+<td style="text-align: right;">N/A</td>
+<td style="text-align: right;">N/A</td>
+<td style="text-align: right;">N/A</td>
+<td><code>N/A</code></td>
+<td><code>N/A</code></td>
+</tr>
+<tr>
+<td><code>historical_replay</code></td>
+<td style="text-align: right;">16</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">16</td>
+<td style="text-align: right;">11</td>
+<td style="text-align: right;">5</td>
+<td style="text-align: right;">8</td>
+<td style="text-align: right;">27.3</td>
+<td style="text-align: right;">31.2</td>
+<td style="text-align: right;">62.5</td>
+<td style="text-align: right;">22.8317</td>
+<td style="text-align: right;">32.4695</td>
+<td style="text-align: right;">6.0</td>
+<td><code>lightgbm</code></td>
+<td><code>baseline_trend</code></td>
+</tr>
+<tr>
+<td><code>live_forward</code></td>
+<td style="text-align: right;">40</td>
+<td style="text-align: right;">40</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">0</td>
+<td style="text-align: right;">N/A</td>
+<td style="text-align: right;">N/A</td>
+<td style="text-align: right;">N/A</td>
+<td style="text-align: right;">N/A</td>
+<td style="text-align: right;">N/A</td>
+<td style="text-align: right;">N/A</td>
+<td><code>N/A</code></td>
+<td><code>N/A</code></td>
+</tr>
+</tbody>
+</table>
+<h2>5. Prediction Chart Review (6 Archetypes)</h2>
+<ul>
+<li><strong>Correct Prediction:</strong> <code>KO</code> (5D, <code>lightgbm</code>, Pred $97.39 vs Actual $96.45, Err 0.97%, Status <code>evaluated</code>) — <code>KO_cmp_bb1361db.png</code></li>
+<li><strong>Incorrect Prediction:</strong> <code>AAPL</code> (5D, <code>lightgbm</code>, Pred $360.15 vs Actual $342.56, Err 5.13%, Status <code>evaluated</code>) — <code>AAPL_cmp_3e2f196d.png</code></li>
+<li><strong>Failed Breakout (Invalidated):</strong> <code>CAT</code> (5D, <code>baseline_trend</code>, Pred $582.46 vs Actual $510.45, Err 14.11%, Status <code>invalidated</code>) — <code>CAT_cmp_97fe7d75.png</code></li>
+<li><strong>Successful Breakout (Touched Resistance):</strong> <code>AVGO</code> (5D, <code>baseline_unchanged</code>, Pred $346.37 vs Actual $303.85, Err 13.99%, Status <code>evaluated</code>) — <code>AVGO_cmp_4afd1ae0.png</code></li>
+<li><strong>Highest Forecast Error / High Uncertainty:</strong> <code>CAT</code> (5D, <code>baseline_trend</code>, Pred $582.46 vs Actual $510.45, Err 14.11%, Status <code>invalidated</code>) — <code>CAT_cmp_97fe7d75.png</code></li>
+<li><strong>Unchanged-Price Baseline (Replay):</strong> <code>AVGO</code> (5D, <code>baseline_unchanged</code>, Pred $346.37 vs Actual $303.85, Err 13.99%, Status <code>evaluated</code>) — <code>AVGO_cmp_4afd1ae0.png</code></li>
+<li><strong>Unchanged-Price Showcase (Live Forward with Model/ID/Start/End):</strong> <code>EQIX_10D_unchanged_showcase.png</code></li>
+</ul>
+<h2>6. Stock Screening Funnel Quality (45-Stock Multi-Sector Universe)</h2>
+<ul>
+<li><strong>Regime:</strong> Bullish | Normal volatility | Risk-on</li>
+<li><strong>Universe / Scanned / Passed Liquidity / Passed Score (&gt;=58.0) / Qualified / Rejected:</strong> <code>45</code> / <code>45</code> / <code>45</code> / <code>29</code> / <code>24</code> / <code>21</code></li>
+<li><strong>Setup Categories:</strong> <code>{"no_qualifying_setup": 11, "early_watchlist_candidate": 22, "failed_breakout": 5, "breakout_awaiting_confirmation": 4, "breakout_preparation": 3}</code></li>
+<li><strong>Rejection Reasons:</strong> <code>{"Score &lt; 58.0": 16, "Failed/false breakout or breakdown": 5}</code></li>
+<li><strong>Risk Levels:</strong> <code>{"Medium": 16, "Low": 27, "High": 2}</code></li>
+<li><strong>R:R Stats:</strong> min <code>1.1x</code> · median <code>1.24x</code> · max <code>1.99x</code> · <code>&gt;=1.5x</code>: <code>46.7%</code></li>
+<li><strong>RVOL Stats:</strong> min <code>0.37x</code> · median <code>0.55x</code> · max <code>0.81x</code> · <code>&gt;=1.25x</code>: <code>0/45</code></li>
+<li><strong>Qualified Sector Distribution:</strong> <code>{"Technology": 1, "Semiconductors": 1, "Energy": 2, "Oil &amp; Gas": 2, "Financial Services": 1, "Healthcare": 2, "Pharmaceuticals": 1, "Consumer Staples": 2, "Beverages": 3, "Consumer Discretionary": 1, "Industrials": 2, "Materials": 1, "Utilities": 3, "Real Estate": 2}</code></li>
+<li><strong>Scoring Weights Changed?</strong> <strong>NO</strong> — <code>v1.0.0</code> (<code>25/20/15/15/10/10/5</code>) preserved intact.</li>
+</ul>
+<h2>7. Remote Automation Readiness</h2>
+<ul>
+<li><strong>2-Session Isolated CPU-Only Simulation (<code>verify-remote</code>):</strong> <code>overall_passed = True</code></li>
+<li><strong>Important Distinction:</strong> Verified on <strong>local Windows CPU-only isolated temp subprocesses</strong>, <strong>NOT</strong> yet verified on a hosted cloud runner (GitHub Actions / Cloud Run / VM). See <code>references/remote_deployment.md</code> for PostgreSQL/Supabase DDL.</li>
+</ul>
+<h2>8. Test Results Summary</h2>
+<ul>
+<li><code>pytest -v</code>: <strong>14 passed, 0 failed, 0 skipped</strong> (covers SQLite immutability triggers, SHA-256 chart integrity, XNYS holiday/early-close/1st-Sunday gate, origin segregation, 3 directional accuracy denominators, Wilder RSI mathematical invariance, weak-volume breakout blocking, risk coherence, and forecast/evaluation/dashboard pipeline).</li>
+<li><code>cli.py verify-remote</code>: <strong>8/8 checks passed</strong> (CPU-only <code>CUDA_VISIBLE_DEVICES=""</code>, live SPY/FRED fetch, 2-session DB round-trip, trigger enforcement, SHA-256 match, portable relative dashboard links, <code>psycopg2</code> driver installed, failure hook, strict secret hygiene).</li>
+</ul>
+<h2>9. Remaining Risks &amp; Recommendations</h2>
+<table>
+<thead>
+<tr>
+<th>Severity</th>
+<th>Issue</th>
+<th>Impact</th>
+<th>Blocks Phase 12?</th>
+<th>Recommendation</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>High</strong></td>
+<td>Hosted cloud persistence not yet provisioned</td>
+<td>Local SQLite requires Windows host awake during ticks</td>
+<td>Only if cloud/24-7 uptime required</td>
+<td>Provision Supabase/PostgreSQL via <code>STOCK_ANALYST_DB_URL</code></td>
+</tr>
+<tr>
+<td><strong>High</strong></td>
+<td>Naive baseline beats ML models on 10D/20D MAPE</td>
+<td>Short single-ticker history limits tree-model edge</td>
+<td>No (research tool)</td>
+<td>Add pooled cross-sectional panel features &amp; evaluate Chronos-Bolt</td>
+</tr>
+<tr>
+<td><strong>Medium</strong></td>
+<td>Survivorship bias in historical backtest</td>
+<td>Current constituents inflate long-run returns</td>
+<td>No (disclosed)</td>
+<td>Integrate point-in-time constituent dataset if upgrading data tier</td>
+</tr>
+<tr>
+<td><strong>Medium</strong></td>
+<td>Raw Breakout Score uncalibrated (<code>Brier ~0.287</code>)</td>
+<td>Score ≠ probability</td>
+<td>No (labeled <code>N/A</code>)</td>
+<td>Fit isotonic/Platt calibrator after 100+ forward signals</td>
+</tr>
+<tr>
+<td><strong>Low</strong></td>
+<td>Free Yahoo Finance EOD/~15m delay &amp; 730d 1H cap</td>
+<td>No real-time intraday tick execution</td>
+<td>No</td>
+<td>Optional Polygon/Alpaca upgrade later</td>
+</tr>
+<tr>
+<td><strong>Low</strong></td>
+<td><code>chronos_bolt</code> not installed/benchmarked</td>
+<td>Optional foundation model untested</td>
+<td>No</td>
+<td>Benchmark optionally in Phase 12+</td>
+</tr>
+</tbody>
+</table>
+<h2>10. Final Deployment Decision</h2>
+<ol>
+<li><strong>Engineering Readiness:</strong> <strong>READY</strong> — Modular, deterministic, 14/14 tests passing, database &amp; chart immutability enforced, clean CLI &amp; dashboard.</li>
+<li><strong>Forecasting Model Reliability:</strong> <strong>READY WITH CONDITIONS</strong> — Mathematically sound and transparent, zero fabricated indicators, honest baseline selection; complex ML models do not yet reliably beat naive baselines across all horizons (<code>live_forward n=0</code> matured).</li>
+<li><strong>Remote Automation Readiness:</strong> <strong>READY WITH CONDITIONS</strong> — Ready for <strong>local Windows Antigravity sidecar scheduling</strong> (Phase 12) once approved; <strong>cloud/headless 24-7 deployment</strong> requires provisioning hosted PostgreSQL/Supabase and running a hosted 2-execution test first.</li>
+</ol>
+</body>
+</html>

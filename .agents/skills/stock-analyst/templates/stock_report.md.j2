@@ -1,0 +1,110 @@
+# Individual Stock Analysis Report — {{ scored.ticker }} ({{ scored.company_name }})
+
+> **Sector:** {{ scored.sector }} | **Data As Of:** {{ data_as_of }} | **Source:** `{{ data_source }}` (`{{ data_freshness }}`)
+> **Market Regime:** {{ market_regime }} | **Research Only — Not Investment Advice**
+
+## 1. Executive Setup Snapshot
+
+| Field | Value |
+|---|---|
+| Current Price | **${{ "%.2f"|format(scored.current_price) }}** |
+| EMA 20 (`#F0B90B`) / EMA 50 (`#E83EAB`) / EMA 200 (`#B084F5`) | ${{ "%.2f"|format(scored.ema_20) }} / ${{ "%.2f"|format(scored.ema_50) }} / ${{ "%.2f"|format(scored.ema_200) }} |
+| SMA 20 (`#06B6D4`) / SMA 50 (`#3B82F6`) / SMA 200 (`#475569`) | {{ ("$%.2f"|format(scored.sma_20)) if scored.sma_20 is not none else "N/A" }} / {{ ("$%.2f"|format(scored.sma_50)) if scored.sma_50 is not none else "N/A" }} / {{ ("$%.2f"|format(scored.sma_200)) if scored.sma_200 is not none else "N/A" }} (`{{ scored.sma_alignment | default('N/A') }}`) |
+| EMA Alignment | `{{ scored.ema_alignment }}` |
+| RSI (14) / RVOL (20) / ATR (14) | {{ scored.rsi_14 }} / {{ scored.rvol_20 }}x / ${{ scored.atr_14 }} ({{ scored.atr_pct }}%) |
+| Breakout Score (0–100) | **{{ scored.breakout_score }}** *(raw {{ scored.raw_score }}, penalty -{{ scored.penalty_points }})* |
+| Setup Category | **{{ scored.setup_category_label | default('Early watchlist candidate') }}** |
+| Breakout Probability | {{ ("%.1f%%"|format(scored.breakout_probability*100)) if scored.breakout_probability is not none else "N/A (uncalibrated)" }} |
+| Hypothetical Entry Zone | ${{ scored.entry_zone_low }} – ${{ scored.entry_zone_high }} |
+| Conditional Target Zone | ${{ scored.target_zone_low }} – ${{ scored.target_zone_high }} |
+| Invalidation Level | **${{ scored.invalidation_level }}** *(stop {{ scored.stop_distance_pct | default('N/A') }}%)* |
+| Estimated Risk-to-Reward | **{{ scored.risk_to_reward }}x** |
+| Risk Level | **{{ scored.risk_level }}** |
+| Strong Company vs. Strong Setup | {{ scored.company_vs_setup }} |
+
+## 2. Technical Chart & Forecast Visualization
+
+{% if chart_html_path %}
+- **Interactive HTML Chart:** [Open Interactive Chart](file:///{{ chart_html_path.replace('\\', '/') }})
+{% endif %}
+{% if chart_png_path %}
+![{{ scored.ticker }} Technical & Forecast Chart]({{ chart_png_path }})
+{% endif %}
+
+## 3. Multi-Timeframe Alignment (1W / 1D Primary / 4H / 1H)
+
+**Overall Confluence:** {{ mtf.confluence }}
+
+| Timeframe | Bars | Trend | EMA Alignment | RSI (14) | MACD Hist |
+|---|---:|---|---|---:|---:|
+{% for tf in ["1W", "1D", "4H", "1H"] %}
+{% set t = mtf.timeframes.get(tf, {}) %}
+{% if t.available %}
+| **{{ tf }}**{{ " (Primary)" if tf == "1D" else "" }} | {{ t.bars }} | {{ t.trend }} | `{{ t.ema_alignment }}` | {{ t.rsi_14 }} | {{ t.macd_hist }} |
+{% else %}
+| **{{ tf }}** | 0 | Unavailable | — | — | — |
+{% endif %}
+{% endfor %}
+
+## 4. Multi-Horizon Forecast (Strictly Derived Indicators)
+
+- **Selected Model (OOS CV):** `{{ forecast.model_version_tag }}`
+- **Model Confidence:** {{ forecast.confidence_label }}
+
+| Horizon | Exp. Date | Model | Neutral | 80% Range | Bullish | Bearish | Dir | Proj EMA 20 | Proj EMA 50 | Proj EMA 200 | Proj SMA 20 / 50 / 200 | Proj RSI (Bear–Bull) | Proj MACD |
+|---:|---|---|---:|---|---:|---:|---|---:|---:|---:|---|---|---:|
+{% for h in [1, 5, 10, 20] %}
+{% set fh = forecast.horizon_summaries[h] %}
+| {{ h }}D | {{ fh.expiration_date }} | `{{ fh.selected_model | default(forecast.selected_model) }}` | ${{ "%.2f"|format(fh.predicted_price) }} | ${{ "%.2f"|format(fh.predicted_low) }}–${{ "%.2f"|format(fh.predicted_high) }} | ${{ "%.2f"|format(fh.bullish_price) }} | ${{ "%.2f"|format(fh.bearish_price) }} | {{ fh.predicted_direction }} | ${{ "%.2f"|format(fh.predicted_ema_20) }} | ${{ "%.2f"|format(fh.predicted_ema_50) }} | ${{ "%.2f"|format(fh.predicted_ema_200) }} | {{ ("$%.2f"|format(fh.predicted_sma_20)) if fh.predicted_sma_20 is not none else "N/A" }} / {{ ("$%.2f"|format(fh.predicted_sma_50)) if fh.predicted_sma_50 is not none else "N/A" }} / {{ ("$%.2f"|format(fh.predicted_sma_200)) if fh.predicted_sma_200 is not none else "N/A" }} | {{ fh.predicted_rsi }} ({{ fh.bearish_rsi }}–{{ fh.bullish_rsi }}) | {{ fh.predicted_macd }} |
+{% endfor %}
+
+> *Projected RSI Note:* {{ forecast.horizon_summaries[10].rsi_note if 10 in forecast.horizon_summaries else '' }}
+
+### Model Benchmark (Out-of-Sample CV vs. Baselines)
+| Model | RMSE (log-ret) | MAE (log-ret) | Dir Acc |
+|---|---:|---:|---:|
+{% for mname, bm in forecast.model_benchmarks.items() %}
+{% if bm.rmse is not none %}
+| `{{ mname }}` | {{ bm.rmse }} | {{ bm.mae }} | {{ "%.1f%%"|format(bm.dir_acc*100) }} |
+{% endif %}
+{% endfor %}
+
+## 5. Fundamental Analysis & Sector Peer Comparison
+
+- **Alignment:** {{ fund.alignment_label }} (Fundamental Score: {{ fund.fundamental_score }}/100)
+- **Sources:** `{{ fund.data_sources | join(', ') }}`
+- **Peer Valuation:** {{ fund.sector_valuation_note }}
+
+| Metric | Value | Metric | Value |
+|---|---:|---|---:|
+| Market Cap | {{ ("$%.2fB"|format(fund.market_cap/1e9)) if fund.market_cap else "N/A" }} | Revenue Growth YoY | {{ (fund.revenue_growth_pct|string + "%") if fund.revenue_growth_pct is not none else "N/A" }} |
+| Earnings Growth YoY | {{ (fund.earnings_growth_pct|string + "%") if fund.earnings_growth_pct is not none else "N/A" }} | EPS (TTM / Fwd) | {{ fund.eps_ttm }} / {{ fund.eps_forward }} |
+| P/E / Forward P/E | {{ fund.pe_ratio }} / {{ fund.forward_pe }} | PEG Ratio | {{ fund.peg_ratio }} |
+| Free Cash Flow | {{ ("$%.2fB"|format(fund.free_cash_flow/1e9)) if fund.free_cash_flow else "N/A" }} | FCF Yield | {{ (fund.fcf_yield_pct|string + "%") if fund.fcf_yield_pct is not none else "N/A" }} |
+| Gross / Op / Net Margin | {{ fund.gross_margin_pct }}% / {{ fund.operating_margin_pct }}% / {{ fund.net_margin_pct }}% | Debt / Equity | {{ fund.debt_to_equity }} |
+| ROE / Approx ROIC | {{ fund.roe_pct }}% / {{ fund.roic_approx_pct }}% | Last EPS Surprise | {{ (fund.last_earnings_surprise_pct|string + "%") if fund.last_earnings_surprise_pct is not none else "N/A" }} |
+| Next Earnings | {{ fund.next_earnings_date or "N/A" }} | Analyst Target Mean | {{ ("$" + fund.analyst_target_mean|string) if fund.analyst_target_mean else "N/A" }} |
+
+## 6. Stoic Discipline Checklist & Recent News
+
+- **Supporting Conditions:**
+{% for s in scored.supporting_conditions %}  - {{ s }}
+{% endfor %}
+- **Contradicting Conditions & Risk Flags:**
+{% for c in scored.contradicting_conditions %}  - {{ c }}
+{% endfor %}
+- **Invalidation Conditions:**
+{% for inv in scored.invalidation_conditions %}  - {{ inv }}
+{% endfor %}
+- **Model Limitations:**
+{% for lim in forecast.limitations %}  - {{ lim }}
+{% endfor %}
+
+{% if news %}
+### Recent News (Confirmed vs. Unconfirmed)
+| Classification | Headline | Publisher |
+|---|---|---|
+{% for n in news[:6] %}
+| {{ n.classification }} | {{ n.title }} | {{ n.publisher }} |
+{% endfor %}
+{% endif %}

@@ -1,0 +1,56 @@
+# Remote Automation & Reliability Configuration
+# NOTE: Automations are NOT registered/enabled until Phase 11 user approval.
+
+storage:
+  default_sqlite_path: "data/stock_analyst.db"
+  env_var: "STOCK_ANALYST_DB_URL"
+  wal_mode: true
+  lock_timeout_seconds: 30
+
+exchange_calendar:
+  code: "XNYS"
+  market_tz: "America/New_York"
+  user_tz: "Asia/Phnom_Penh"
+
+schedules:
+  pre_market:
+    display_name: "Stock Analyst Daily Pre-Market Intelligence"
+    cron: "CRON_TZ=America/New_York 30 8 * * 1-5"
+    gate_job: "pre_market"
+    description: "1 hour before US regular market open (9:30 AM ET) on XNYS trading days."
+    freshness_sla_hours: 30
+  post_market:
+    display_name: "Stock Analyst Daily Post-Market Review"
+    cron: "CRON_TZ=America/New_York 30 16 * * 1-5"
+    gate_job: "post_market"
+    early_close_note: "On 1:00 PM ET early-close sessions, closes at 13:00 ET; gate flags early close."
+    description: "30 minutes after US regular market close (4:00 PM ET) on XNYS trading days."
+    freshness_sla_hours: 30
+  weekly:
+    display_name: "Stock Analyst Weekly Market Outlook"
+    cron: "CRON_TZ=Asia/Phnom_Penh 0 19 * * 0"
+    gate_job: "weekly"
+    description: "Every Sunday at 7:00 PM Cambodia time (Asia/Phnom_Penh)."
+    freshness_sla_hours: 192   # 8 days
+  monthly:
+    display_name: "Stock Analyst Monthly Model Evaluation"
+    cron: "CRON_TZ=Asia/Phnom_Penh 0 10 * * 0"
+    gate_job: "monthly"
+    description: "First Sunday of every month (enforced deterministically by automation_gate.py)."
+    freshness_sla_hours: 840   # 35 days
+
+reliability:
+  max_retries: 3
+  retry_backoff_seconds: 1.5
+  request_timeout_seconds: 25
+  rate_limit_sleep_seconds: 0.15
+  cache_ttl_minutes_daily: 60
+  cache_ttl_minutes_intraday: 15
+  execution_timeout_seconds: 900
+  stale_data_max_trading_days: 3
+
+reporting:
+  reports_dir: "reports"
+  charts_dir: "reports/charts"
+  dashboard_path: "reports/dashboard/prediction_history.html"
+  export_pdf: true
