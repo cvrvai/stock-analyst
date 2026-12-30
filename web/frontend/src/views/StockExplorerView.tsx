@@ -1,103 +1,221 @@
-import { useEffect, useRef, useState } from "react";
-import { BookmarkPlus, Check, Play, Search, Star, ShieldCheck, AlertTriangle } from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api, fmtNum, fmtPct, fmtUsd } from "../api";
-import { StockTerminalChart } from "../components/StockTerminalChart";
-import type { JobRecord, ResolvedTheme, SearchHit, StockPayload } from "../types";
+import { StockTerminalChart, type ChartMode, type ChartTimeframe } from "../components/StockTerminalChart";
+import { AnalysisComparison } from "../components/analyze/AnalysisComparison";
+import { type AlertDraft } from "../components/analyze/AnalysisSummary";
+import { InteractiveAnalysis } from "../components/analyze/InteractiveAnalysis";
+import { PriceLevelsTable } from "../components/analyze/PriceLevelsTable";
+import { ResearchDocument } from "../components/analyze/ResearchDocument";
+import { ResearchLayout } from "../components/analyze/ResearchLayout";
+import { ScenarioExplorer } from "../components/analyze/ScenarioExplorer";
+import { StockHeader } from "../components/analyze/StockHeader";
+import { EmptyState } from "../components/ui/EmptyState";
+import { PropertyList } from "../components/ui/PropertyList";
+import { SkeletonLoader } from "../components/ui/SkeletonLoader";
+import type { DropdownMenuItem } from "../components/ui/DropdownMenu";
+import { buildAnalysisEvidence } from "../lib/evidenceAdapter";
+import type {
+  GeminiLatestPayload,
+  InvestmentHorizon,
+  JobRecord,
+  PositionSizing,
+  ResearchViewMode,
+  ResolvedTheme,
+  ScenarioKey,
+  SmartAlertPreset,
+  StockPayload,
+  StockV2Analysis,
+} from "../types";
+
+export type AnalyzeTab = "overview" | "chart" | "technical" | "fundamentals" | "gemini" | "history";
+type DetailTab = "levels" | "technical" | "fundamentals" | "gemini" | "history";
+
+interface HeaderMetaUpdate {
+  company_name: string;
+  sector: string;
+  snapshotLabel: string | null;
+  onSnapshot?: () => void;
+  onRefresh?: () => void;
+  onRunQuant?: (persist: boolean, showSma: boolean) => void;
+}
 
 interface Props {
   ticker: string;
+  initialTab?: AnalyzeTab;
   theme: ResolvedTheme;
-  savedTickers: Set<string>;
-  onToggleSave: (item: { ticker: string; company_name?: string; sector?: string }) => void;
+  isSaved?: boolean;
+  onToggleSave?: (item: { ticker: string; company_name?: string; sector?: string }) => void;
   onTickerChange: (ticker: string) => void;
   onJobStarted: (job: JobRecord) => void;
+  onAlertChanged?: () => void;
+  onHeaderMetaChange?: (meta: HeaderMetaUpdate) => void;
 }
 
-const TIMEFRAMES = ["4H", "1D", "1W", "1H"] as const;
-const QUICK_PICKS = ["INTC", "AAPL", "NVDA", "MSFT", "EQIX", "MCD", "PG", "XOM", "JPM", "LLY"];
+const HORIZON_DEFAULT_TF: Record<InvestmentHorizon, ChartTimeframe> = {
+  day: "15M",
+  swing: "1D",
+  investing: "1W",
+};
 
-function verdictBadgeClass(label: string): string {
-  const low = (label || "").toLowerCase();
-  if (low.includes("bullish bias")) return "badge-positive";
-  if (low.includes("bearish bias")) return "badge-negative";
-  if (low.includes("bullish") && !low.includes("neutral")) return "badge-positive";
-  if (low.includes("bearish") && !low.includes("neutral")) return "badge-negative";
-  return "badge-warning";
-}
+const DETAIL_TABS: { key: DetailTab; label: string }[] = [
+  { key: "levels", label: "Price Levels & Comparison" },
+  { key: "technical", label: "Technical Evidence" },
+  { key: "fundamentals", label: "Fundamentals & Sizing" },
+  { key: "gemini", label: "Full Gemini Research" },
+  { key: "history", label: "Historical Stats & Forecasts" },
+];
 
 function cleanErr(err: unknown): string {
   return String(err).replace(/^(Error:\s*)+/i, "");
 }
 
+function mapInitialDetail(tab: AnalyzeTab): DetailTab {
+  if (tab === "technical" || tab === "fundamentals" || tab === "gemini" || tab === "history") return tab;
+  return "levels";
+}
+
+function computeDefaultChartHeight(viewMode: ResearchViewMode): number {
+  if (typeof window === "undefined") return 480;
+  if (viewMode === "research") {
+    return Math.max(320, Math.min(440, Math.round(window.innerHeight * 0.45)));
+  }
+  return Math.max(430, Math.min(560, Math.round(window.innerHeight * 0.58)));
+}
+
 export function StockExplorerView({
   ticker,
+  initialTab = "overview",
   theme,
-  savedTickers,
+  isSaved = false,
   onToggleSave,
   onTickerChange,
   onJobStarted,
+  onAlertChanged,
 }: Props) {
-  const [inputVal, setInputVal] = useState(ticker);
-  const [hits, setHits] = useState<SearchHit[]>([]);
-  const [showDropdown, setShowDropdown] = useState(false);
-  const searchWrapRef = useRef<HTMLDivElement | null>(null);
+  const onTickerChangeRef = useRef(onTickerChange);
+  onTickerChangeRef.current = onTickerChange;
+  const [detailTab, setDetailTab] = useState<DetailTab>(() => mapInitialDetail(initialTab));
+  const [horizon, setHorizon] = useState<InvestmentHorizon>("swing");
+  const [timeframe, setTimeframe] = useState<ChartTimeframe>("1D");
+  const [viewMode, setViewMode] = useState<ResearchViewMode>(() => {
+    try {
+      return window.localStorage.getItem("stock-analyst-view-mode-v1") === "research" ? "research" : "standard";
+    } catch {
+      return "standard";
+    }
+  });
+  const [researchHeight, setResearchHeight] = useState<number>(() => computeDefaultChartHeight("research"));
+  const [stdHeight, setStdHeight] = useState<number>(() => computeDefaultChartHeight("standard"));
+  const [chartMode, setChartMode] = useState<ChartMode>(() => {
+    try {
+      return window.localStorage.getItem("stock-analyst-chart-mode-v1") === "advanced" ? "advanced" : "simple";
+    } catch {
+      return "simple";
+    }
+  });
+  const [refreshSeq, setRefreshSeq] = useState(0);
 
-  const [timeframe, setTimeframe] = useState<(typeof TIMEFRAMES)[number]>("1D");
   const [stock, setStock] = useState<StockPayload | null>(null);
-  const [mtf, setMtf] = useState<Record<string, any> | null>(null);
-  const [mtfLoading, setMtfLoading] = useState(false);
+  const [v2, setV2] = useState<StockV2Analysis | null>(null);
+  const [geminiLatest, setGeminiLatest] = useState<GeminiLatestPayload | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  const [showSmaChart, setShowSmaChart] = useState(false);
-  const [persistOpt, setPersistOpt] = useState(false);
-  const [showSmaPng, setShowSmaPng] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
+  // Interactive Chart <-> Explanation state
+  const [hoveredEvidenceId, setHoveredEvidenceId] = useState<string | null>(null);
+  const [lockedEvidenceId, setLockedEvidenceId] = useState<string | null>(null);
+  const [activeScenario, setActiveScenario] = useState<ScenarioKey | null>(null);
+  const [scrollTargetId, setScrollTargetId] = useState<string | null>(null);
+
+  const [showTradePlanZones, setShowTradePlanZones] = useState(false);
+  const [alertDraft, setAlertDraft] = useState<AlertDraft | null>(null);
+  const [alertSaving, setAlertSaving] = useState(false);
+  const [alertSavedMsg, setAlertSavedMsg] = useState<string | null>(null);
   const [snapMsg, setSnapMsg] = useState<string | null>(null);
 
-  // Sync input and clear previous ticker state immediately (prevents stale-chart bug!)
+  const [accountSize, setAccountSize] = useState("10000");
+  const [riskBudget, setRiskBudget] = useState("100");
+  const [customSizing, setCustomSizing] = useState<PositionSizing | null>(null);
+
   useEffect(() => {
-    setInputVal(ticker);
-    setStock(null);
-    setMtf(null);
-    setError(null);
-    setSnapMsg(null);
-    let cancelled = false;
-    setMtfLoading(true);
-    api
-      .stockMtf(ticker)
-      .then((res) => {
-        if (!cancelled) {
-          setMtf(res);
-          if (res.ticker && res.ticker !== ticker) {
-            onTickerChange(res.ticker);
-          }
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setMtf(null);
-      })
-      .finally(() => {
-        if (!cancelled) setMtfLoading(false);
-      });
-    return () => {
-      cancelled = true;
+    const next = mapInitialDetail(initialTab);
+    setDetailTab(next);
+    if (initialTab !== "overview" && initialTab !== "chart") {
+      window.setTimeout(() => {
+        document.getElementById("cf-details-anchor")?.scrollIntoView({ behavior: "smooth", block: "start" });
+      }, 60);
+    }
+  }, [initialTab, ticker]);
+
+  // Responsive default standard chart height on window resize
+  useEffect(() => {
+    const onResize = () => setStdHeight(computeDefaultChartHeight("standard"));
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
+
+  // Immediately clear stale overlays on symbol / timeframe / horizon change
+  useEffect(() => {
+    setHoveredEvidenceId(null);
+    setLockedEvidenceId(null);
+    setActiveScenario(null);
+    setScrollTargetId(null);
+  }, [ticker, timeframe, horizon]);
+
+  // Global Escape clears locked evidence / scenario overlay cleanly
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== "Escape") return;
+      const target = e.target as HTMLElement | null;
+      const tag = target?.tagName?.toUpperCase();
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+      if (lockedEvidenceId || hoveredEvidenceId || activeScenario) {
+        setLockedEvidenceId(null);
+        setHoveredEvidenceId(null);
+        setActiveScenario(null);
+      }
     };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [lockedEvidenceId, hoveredEvidenceId, activeScenario]);
+
+  useEffect(() => {
+    setStock(null);
+    setV2(null);
+    setGeminiLatest(null);
+    setError(null);
+    setShowTradePlanZones(false);
+    setAlertDraft(null);
+    setAlertSavedMsg(null);
+    setCustomSizing(null);
+    setSnapMsg(null);
   }, [ticker]);
 
-  // Fetch chart data for active ticker + timeframe
+  function handleHorizonChange(next: InvestmentHorizon) {
+    setHorizon(next);
+    setTimeframe(HORIZON_DEFAULT_TF[next]);
+  }
+
+  function handleViewModeChange(next: ResearchViewMode) {
+    setViewMode(next);
+    try {
+      window.localStorage.setItem("stock-analyst-view-mode-v1", next);
+    } catch {
+      /* ignore */
+    }
+  }
+
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
     setError(null);
-    setStock(null); // Never display a different ticker's stale chart!
     api
       .stock(ticker, timeframe, timeframe === "1D")
       .then((res) => {
         if (!cancelled) {
           setStock(res);
           if (res.ticker && res.ticker !== ticker) {
-            setInputVal(res.ticker);
+            onTickerChangeRef.current(res.ticker);
           }
         }
       })
@@ -113,328 +231,686 @@ export function StockExplorerView({
     return () => {
       cancelled = true;
     };
-  }, [ticker, timeframe]);
+  }, [ticker, timeframe, refreshSeq]);
 
-  // Live smart autocomplete (company name or ticker)
   useEffect(() => {
-    const q = inputVal.trim();
-    if (!q || q.toUpperCase() === ticker.toUpperCase()) {
-      setHits([]);
-      return;
-    }
-    const timer = window.setTimeout(() => {
-      api
-        .search(q)
-        .then((res) => setHits(res))
-        .catch(() => setHits([]));
-    }, 150);
-    return () => window.clearTimeout(timer);
-  }, [inputVal, ticker]);
-
-  // Close dropdown on outside click
-  useEffect(() => {
-    const onDocClick = (e: MouseEvent) => {
-      if (searchWrapRef.current && !searchWrapRef.current.contains(e.target as Node)) {
-        setShowDropdown(false);
-      }
+    let cancelled = false;
+    api
+      .analysisV2(ticker, timeframe, horizon)
+      .then((res) => {
+        if (!cancelled) setV2(res);
+      })
+      .catch(() => {
+        if (!cancelled) setV2(null);
+      });
+    return () => {
+      cancelled = true;
     };
-    document.addEventListener("mousedown", onDocClick);
-    return () => document.removeEventListener("mousedown", onDocClick);
-  }, []);
+  }, [ticker, timeframe, horizon, refreshSeq]);
 
-  async function handleSearchSubmit(e: React.FormEvent) {
-    e.preventDefault();
-    const raw = inputVal.trim();
-    if (!raw) return;
-    setShowDropdown(false);
-    try {
-      const matches = await api.search(raw);
-      const chosen = matches[0]?.ticker || raw.toUpperCase();
-      onTickerChange(chosen);
-    } catch {
-      onTickerChange(raw.toUpperCase());
-    }
-  }
+  const loadGemini = useCallback(() => {
+    let cancelled = false;
+    api
+      .geminiLatest(ticker, horizon)
+      .then((res) => {
+        if (!cancelled) setGeminiLatest(res);
+      })
+      .catch(() => {
+        if (!cancelled) setGeminiLatest(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [ticker, horizon]);
 
-  function pickSuggestion(tkr: string) {
-    setShowDropdown(false);
-    setInputVal(tkr);
-    onTickerChange(tkr);
-  }
+  useEffect(() => {
+    return loadGemini();
+  }, [loadGemini, refreshSeq]);
 
-  async function handleSaveSnapshot() {
-    if (!stock && !mtf) return;
-    const tfs = (mtf?.timeframes || []) as any[];
-    const getVerdict = (k: string) => tfs.find((x) => x.timeframe === k)?.bias_label || "";
-    const curPrice = stock?.ohlcv.close[stock.ohlcv.close.length - 1] ?? tfs.find((x) => x.timeframe === "1D")?.close ?? null;
+  const handleSaveSnapshot = useCallback(async () => {
+    if (!stock && !v2) return;
+    const tfs = (v2?.mtf_alignment?.timeframes || []) as any[];
+    const getV = (k: string) => tfs.find((x) => x.timeframe === k)?.bias_label || "";
+    const curPrice = v2?.current_price ?? (stock ? stock.ohlcv.close[stock.ohlcv.close.length - 1] : null);
     try {
       await api.saveSnapshot({
-        ticker: stock?.ticker || mtf?.ticker || ticker,
-        company_name: stock?.scored?.company_name || "",
+        ticker: stock?.ticker || v2?.ticker || ticker,
+        company_name: v2?.company_name || "",
         price: curPrice,
-        overall_verdict: mtf?.overall_verdict || "",
-        tf_4h_verdict: getVerdict("4H"),
-        tf_1d_verdict: getVerdict("1D"),
-        tf_1w_verdict: getVerdict("1W"),
-        payload: {
-          ema_alignment: stock?.ema_info?.alignment,
-          sma_alignment: stock?.sma_info?.sma_alignment,
-          breakout_score: stock?.scored?.breakout_score,
-        },
+        overall_verdict: v2?.final_conclusion?.label || "",
+        tf_4h_verdict: getV("4H") || getV("15M") || "",
+        tf_1d_verdict: getV("1D") || getV("1W") || "",
+        tf_1w_verdict: getV("1W") || getV("1MO") || "",
+        payload: { horizon, setup_quality: v2?.setup_scoring?.total_score },
       });
-      setSnapMsg("Snapshot saved");
-      window.setTimeout(() => setSnapMsg(null), 3000);
-    } catch (e) {
-      setError(cleanErr(e));
+      setSnapMsg("Saved");
+      window.setTimeout(() => setSnapMsg(null), 2400);
+    } catch (err) {
+      setError(cleanErr(err));
     }
+  }, [stock, v2, ticker, horizon]);
+
+  const handleRunQuant = useCallback(
+    async (persist: boolean, showSma: boolean) => {
+      try {
+        const job = await api.analyzeStock(stock?.ticker || ticker, {
+          persist,
+          show_sma_in_png: showSma,
+          full_forecast: false,
+        });
+        onJobStarted(job);
+      } catch (err) {
+        setError(cleanErr(err));
+      }
+    },
+    [stock, ticker, onJobStarted]
+  );
+
+  const evidences = useMemo(
+    () => buildAnalysisEvidence(stock, v2, geminiLatest, timeframe),
+    [stock, v2, geminiLatest, timeframe]
+  );
+
+  const handleToggleLock = useCallback((id: string) => {
+    setLockedEvidenceId((prev) => {
+      if (prev === id) return null;
+      setActiveScenario(null);
+      return id;
+    });
+  }, []);
+
+  const handleAnnotationClick = useCallback((id: string) => {
+    setLockedEvidenceId((prev) => (prev === id ? null : id));
+    setActiveScenario(null);
+    setScrollTargetId(id);
+  }, []);
+
+  const handleDismissEvidence = useCallback(() => {
+    setLockedEvidenceId(null);
+    setHoveredEvidenceId(null);
+    setActiveScenario(null);
+  }, []);
+
+  const handleJumpToChart = useCallback((id: string) => {
+    setLockedEvidenceId(id);
+    setActiveScenario(null);
+    document.getElementById("cf-chart-anchor")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }, []);
+
+  function openAlertPreset(preset: SmartAlertPreset) {
+    setAlertSavedMsg(null);
+    setAlertDraft({
+      condition: preset.condition,
+      target_price: preset.target_price.toFixed(2),
+      timeframe: preset.timeframe || timeframe,
+      confirmation_type: preset.confirmation_type || "candle_close",
+      min_rvol: preset.min_rvol ? String(preset.min_rvol) : "",
+      note: preset.note,
+    });
   }
 
-  async function handleRunAnalyze() {
-    const activeTkr = stock?.ticker || ticker;
-    setSubmitting(true);
+  async function saveDraftAlert(e: React.FormEvent) {
+    e.preventDefault();
+    if (!alertDraft) return;
+    const price = Number(alertDraft.target_price);
+    if (!Number.isFinite(price) || price <= 0) return;
+    setAlertSaving(true);
     try {
-      const job = await api.analyzeStock(activeTkr, {
-        persist: persistOpt,
-        show_sma_in_png: showSmaPng,
-        full_forecast: false,
+      await api.createAlert({
+        ticker: stock?.ticker || v2?.ticker || ticker,
+        condition: alertDraft.condition,
+        target_price: price,
+        timeframe: alertDraft.timeframe,
+        confirmation_type: alertDraft.confirmation_type,
+        min_rvol: alertDraft.min_rvol ? Number(alertDraft.min_rvol) : null,
+        note: alertDraft.note,
       });
-      onJobStarted(job);
-    } catch (e) {
-      setError(cleanErr(e));
+      onAlertChanged?.();
+      setAlertSavedMsg(`Alert saved at ${fmtUsd(price)}`);
+      setAlertDraft(null);
+      window.setTimeout(() => setAlertSavedMsg(null), 3500);
+    } catch (err) {
+      setError(cleanErr(err));
     } finally {
-      setSubmitting(false);
+      setAlertSaving(false);
     }
   }
 
-  const displayTicker = stock?.ticker || mtf?.ticker || ticker;
-  const displayCompany = stock?.scored?.company_name || "";
-  const isSaved = savedTickers.has(displayTicker);
-  const lastPrice = stock ? stock.ohlcv.close[stock.ohlcv.close.length - 1] : null;
+  async function recalcSizing() {
+    if (!v2?.trade_plan) return;
+    const s = await api.positionSize({
+      entry_price: v2.trade_plan.entry_zone.mid,
+      stop_price: v2.trade_plan.stop_loss,
+      risk_budget_usd: Number(riskBudget) || 100,
+      account_size_usd: Number(accountSize) || 10000,
+    });
+    setCustomSizing(s);
+  }
+
+  const displayTicker = stock?.ticker || v2?.ticker || ticker;
+  const displayCompany = v2?.company_name || "";
+  const lastPrice = v2?.current_price ?? (stock ? stock.ohlcv.close[stock.ohlcv.close.length - 1] : null);
+  const fc = v2?.final_conclusion;
+  const tp = v2?.trade_plan;
+  const sc = v2?.setup_scoring;
+  const levels = v2?.price_levels || null;
+  const mtfRows = (v2?.mtf_alignment?.timeframes || []) as any[];
+  const fib = v2?.fibonacci_levels;
+  const fund = stock?.fundamentals;
+  const quant = v2?.modules?.quantitative;
+  const sim = v2?.historical_similar_setups;
+  const activeSizing = customSizing || tp?.position_sizing || null;
   const horizons = stock?.forecast
     ? ["1", "5", "10", "20"].map((k) => stock.forecast!.horizon_summaries[k]).filter(Boolean)
     : [];
-  const scored = stock?.scored;
-  const fund = stock?.fundamentals;
 
-  return (
-    <>
-      <div className="page-head">
-        <h1 className="page-title">Analyze</h1>
-        <div className="toolbar">
-          <div ref={searchWrapRef} className="search-wrap">
-            <form onSubmit={handleSearchSubmit} style={{ display: "flex", gap: 6 }}>
-              <label htmlFor="smart-stock-search" className="sr-only">
-                Search ticker or company name
-              </label>
-              <input
-                id="smart-stock-search"
-                className="input"
-                value={inputVal}
-                onFocus={() => setShowDropdown(true)}
-                onChange={(e) => {
-                  setInputVal(e.target.value);
-                  setShowDropdown(true);
-                }}
-                placeholder="Ticker or company (e.g. Intel, AAPL)"
-                style={{ width: 235 }}
-                autoComplete="off"
-              />
-              <button type="submit" className="btn btn-primary btn-sm">
-                <Search size={13} aria-hidden="true" /> Check
-              </button>
-            </form>
-            {showDropdown && hits.length > 0 && (
-              <div className="search-popover" role="listbox" aria-label="Symbol suggestions">
-                {hits.map((h) => (
-                  <button
-                    key={h.ticker}
-                    type="button"
-                    className="search-option"
-                    role="option"
-                    onClick={() => pickSuggestion(h.ticker)}
-                  >
-                    <span>
-                      <strong className="mono">{h.ticker}</strong> — {h.company_name}
-                    </span>
-                    <span className="card-sub">{h.sector}</span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-      </div>
+  const moreItems = useMemo<DropdownMenuItem[]>(
+    () => [
+      {
+        id: "refresh",
+        label: "Refresh market data",
+        description: "Reload latest quote & analysis",
+        onSelect: () => setRefreshSeq((n) => n + 1),
+      },
+      {
+        id: "gemini",
+        label: "Jump to Full Gemini Research",
+        description: `Read ${displayTicker} research document`,
+        onSelect: () => {
+          setDetailTab("gemini");
+          document.getElementById("cf-details-anchor")?.scrollIntoView({ behavior: "smooth", block: "start" });
+        },
+      },
+      {
+        id: "quant",
+        label: "Run quantitative report",
+        description: "Generate HTML/PNG preview report",
+        onSelect: () => handleRunQuant(false, false),
+      },
+      {
+        id: "quant-persist",
+        label: "Log prediction to Track Record",
+        description: "Save immutable forecast snapshot",
+        onSelect: () => handleRunQuant(true, false),
+      },
+    ],
+    [displayTicker, handleRunQuant]
+  );
 
-      {/* Quick Picks */}
-      <div className="toolbar" style={{ gap: 5 }}>
-        {QUICK_PICKS.map((qp) => (
-          <button
-            key={qp}
-            type="button"
-            className="btn-chip mono"
-            aria-pressed={displayTicker === qp}
-            onClick={() => onTickerChange(qp)}
-          >
-            {qp}
-          </button>
-        ))}
-      </div>
+  const effectiveChartHeight = viewMode === "research" ? researchHeight : stdHeight;
 
-      {error && (
-        <div className="banner banner-warning">
-          <span>Could not load <strong>{inputVal || ticker}</strong>: {error}. Try typing a company name or picking from suggestions.</span>
-        </div>
+  const chartNode = (
+    <div id="cf-chart-anchor" className="tv-chart-card" style={{ position: "relative" }}>
+      {loading && !stock && <SkeletonLoader variant="chart" />}
+      {!loading && error && !stock && (
+        <EmptyState
+          title={`Unable to load ${displayTicker} (${timeframe})`}
+          description={error}
+        />
       )}
-
-      {/* Simple 4H · 1D · 1W Trend Verdict Strip */}
-      {(mtfLoading || mtf) && (
-        <section className="card" aria-label="Quick trend verdict">
-          <div className="card-header" style={{ marginBottom: 10 }}>
-            <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-              <h2 className="card-title" style={{ fontSize: 16 }}>
-                {displayTicker} {displayCompany ? `— ${displayCompany}` : ""}
-              </h2>
-              {mtf && (
-                <span className={`badge ${verdictBadgeClass(mtf.overall_verdict)}`}>
-                  {mtf.overall_verdict}
-                </span>
-              )}
-              {lastPrice !== null && (
-                <strong className="mono" style={{ fontSize: 16 }}>{fmtUsd(lastPrice)}</strong>
-              )}
+      {stock && (
+        <>
+          {loading && (
+            <div
+              role="status"
+              aria-live="polite"
+              style={{
+                position: "absolute",
+                top: 46,
+                right: 12,
+                zIndex: 8,
+                padding: "3px 8px",
+                fontSize: 11.5,
+                borderRadius: 4,
+                background: "var(--bg-elevated)",
+                border: "1px solid var(--divider)",
+                color: "var(--text-secondary)",
+                pointerEvents: "none",
+              }}
+            >
+              Updating {timeframe}…
             </div>
-            <div className="toolbar">
-              <button
-                type="button"
-                className="star-btn"
-                aria-pressed={isSaved}
-                onClick={() =>
-                  onToggleSave({
-                    ticker: displayTicker,
-                    company_name: displayCompany,
-                    sector: stock?.scored?.sector || "",
-                  })
-                }
-              >
-                <Star size={13} fill={isSaved ? "currentColor" : "none"} aria-hidden="true" />
-                {isSaved ? "Saved" : "Save"}
-              </button>
-              <button
-                type="button"
-                className="btn btn-sm"
-                onClick={handleSaveSnapshot}
-                disabled={!stock && !mtf}
-              >
-                {snapMsg ? <Check size={13} aria-hidden="true" /> : <BookmarkPlus size={13} aria-hidden="true" />}
-                {snapMsg || "Save Snapshot"}
-              </button>
-            </div>
-          </div>
-
-          {mtfLoading && !mtf ? (
-            <div className="card-sub">Checking 4H, 1D, and 1W trend…</div>
-          ) : (
-            <div className="grid-3">
-              {(mtf?.timeframes || []).map((tf: any) => {
-                const isActive = timeframe === tf.timeframe;
+          )}
+          <StockTerminalChart
+          stock={stock}
+          theme={theme}
+          timeframe={timeframe}
+          onTimeframeChange={setTimeframe}
+          mode={chartMode}
+          onModeChange={setChartMode}
+          tradePlan={tp || null}
+          showTradePlan={showTradePlanZones}
+          onToggleTradePlan={setShowTradePlanZones}
+          canonicalLevels={levels}
+          evidences={evidences}
+          hoveredEvidenceId={hoveredEvidenceId}
+          lockedEvidenceId={lockedEvidenceId}
+          activeScenario={activeScenario}
+          chartHeight={effectiveChartHeight}
+          onAnnotationClick={handleAnnotationClick}
+          onDismissEvidence={handleDismissEvidence}
+          onBackToExplanation={(id) => setScrollTargetId(id)}
+          fullscreenPanel={
+            <div className="tv-fs-notes">
+              <div className="tv-fs-notes-title">Explain on Chart</div>
+              {evidences.map((ev) => {
+                const locked = lockedEvidenceId === ev.id;
                 return (
                   <button
-                    key={tf.timeframe}
+                    key={ev.id}
                     type="button"
-                    className="watch-card"
-                    disabled={!tf.available}
-                    onClick={() => tf.available && setTimeframe(tf.timeframe)}
-                    style={{
-                      borderColor: isActive ? "var(--accent)" : undefined,
-                      boxShadow: isActive ? "0 0 0 1px var(--accent)" : undefined,
-                      padding: "11px 13px",
-                    }}
+                    className={`tv-fs-note-item${locked ? " is-locked" : ""}`}
+                    onClick={() => handleToggleLock(ev.id)}
+                    onMouseEnter={() => setHoveredEvidenceId(ev.id)}
+                    onMouseLeave={() => setHoveredEvidenceId((prev) => (prev === ev.id ? null : prev))}
                   >
-                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 6 }}>
-                      <strong className="mono" style={{ fontSize: 15 }}>{tf.timeframe}</strong>
-                      <span className={`badge ${verdictBadgeClass(tf.bias_label)}`}>
-                        {tf.bias_label}
-                      </span>
-                    </div>
-                    {tf.available && (
-                      <div className="card-sub" style={{ display: "flex", justifyContent: "space-between", marginTop: 8 }}>
-                        <span className="mono">{fmtUsd(tf.close)}</span>
-                        <span>RSI <strong className="mono">{fmtNum(tf.rsi_14, 0)}</strong></span>
-                        <span>S/R <span className="mono">{fmtUsd(tf.support)} / {fmtUsd(tf.resistance)}</span></span>
-                      </div>
-                    )}
+                    <span className="tabular">{ev.orderLabel}</span>
+                    <span>
+                      <strong>{ev.title}</strong>
+                      <small>{ev.observation}</small>
+                    </span>
                   </button>
                 );
               })}
             </div>
+          }
+        />
+        </>
+      )}
+    </div>
+  );
+
+  const analysisNode = (
+    <div className="cf-analysis-stack">
+      <InteractiveAnalysis
+        evidences={evidences}
+        timeframe={timeframe}
+        asOf={v2?.data_as_of || stock?.data_as_of}
+        freshness={v2?.data_freshness || stock?.data_freshness}
+        hoveredId={hoveredEvidenceId}
+        lockedId={lockedEvidenceId}
+        scrollTargetId={scrollTargetId}
+        onHover={setHoveredEvidenceId}
+        onToggleLock={handleToggleLock}
+        onClearLock={() => setLockedEvidenceId(null)}
+        onJumpToChart={handleJumpToChart}
+        onScrollHandled={() => setScrollTargetId(null)}
+      />
+
+      {tp && (
+        <ScenarioExplorer
+          tradePlan={tp}
+          activeScenario={activeScenario}
+          mostConsistent={fc?.active_scenario || "neutral"}
+          onSelectScenario={(key) => {
+            setLockedEvidenceId(null);
+            setActiveScenario(key);
+          }}
+        />
+      )}
+    </div>
+  );
+
+  return (
+    <div className="cf-page">
+      {/* 1. Minimal Compact Stock Header — ZERO cards above the chart */}
+      <StockHeader
+        ticker={displayTicker}
+        companyName={displayCompany}
+        price={lastPrice}
+        changePct={v2?.chg_1d_pct ?? null}
+        session={v2?.market_session || stock?.market_session}
+        dataAsOf={v2?.data_as_of || stock?.data_as_of}
+        dataFreshness={v2?.data_freshness || stock?.data_freshness}
+        horizon={horizon}
+        onHorizonChange={handleHorizonChange}
+        viewMode={viewMode}
+        onViewModeChange={handleViewModeChange}
+        isSaved={isSaved}
+        onToggleSave={
+          onToggleSave
+            ? () => onToggleSave({ ticker: displayTicker, company_name: displayCompany, sector: v2?.sector || "" })
+            : undefined
+        }
+        snapshotLabel={snapMsg}
+        onSnapshot={handleSaveSnapshot}
+        alertPresets={v2?.smart_alert_presets || []}
+        onSelectAlertPreset={openAlertPreset}
+        moreItems={moreItems}
+      />
+
+      {/* Inline Editable Alert Draft (only when triggered from header Alert menu) */}
+      {(alertDraft || alertSavedMsg) && (
+        <div className="cf-alert-bar">
+          {alertSavedMsg && !alertDraft && (
+            <span className="pos" style={{ fontSize: 13 }}>{alertSavedMsg}</span>
           )}
-        </section>
+          {alertDraft && (
+            <form className="az-alert-drawer" onSubmit={saveDraftAlert}>
+              <div className="az-alert-fields">
+                <label>
+                  <span>Condition</span>
+                  <select
+                    className="select"
+                    value={alertDraft.condition}
+                    onChange={(e) => setAlertDraft({ ...alertDraft, condition: e.target.value })}
+                  >
+                    <option value="above">Crosses above</option>
+                    <option value="below">Crosses below</option>
+                    <option value="breakout_confirm">Breakout confirm</option>
+                  </select>
+                </label>
+                <label>
+                  <span>Target ($)</span>
+                  <input
+                    className="input tabular"
+                    type="number"
+                    step="0.01"
+                    value={alertDraft.target_price}
+                    onChange={(e) => setAlertDraft({ ...alertDraft, target_price: e.target.value })}
+                  />
+                </label>
+                <label>
+                  <span>Timeframe</span>
+                  <input
+                    className="input mono"
+                    value={alertDraft.timeframe}
+                    onChange={(e) => setAlertDraft({ ...alertDraft, timeframe: e.target.value })}
+                  />
+                </label>
+                <label>
+                  <span>Min RVOL</span>
+                  <input
+                    className="input tabular"
+                    placeholder="Optional"
+                    value={alertDraft.min_rvol}
+                    onChange={(e) => setAlertDraft({ ...alertDraft, min_rvol: e.target.value })}
+                  />
+                </label>
+              </div>
+              <div className="toolbar" style={{ justifyContent: "flex-end", gap: 8 }}>
+                <button type="button" className="btn btn-sm" onClick={() => setAlertDraft(null)}>
+                  Cancel
+                </button>
+                <button type="submit" className="btn btn-primary btn-sm" disabled={alertSaving}>
+                  {alertSaving ? "Saving…" : "Save alert"}
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
       )}
 
-      {/* Main Full-Width TradingView / Binance-Style Chart */}
-      {loading && <div className="card loading-box">Loading {ticker} ({timeframe}) chart…</div>}
+      {/* 2–4. Chart-First Workspace + Interactive Gemini Analysis + Scenario Explorer */}
+      <ResearchLayout
+        mode={viewMode}
+        chartHeight={effectiveChartHeight}
+        onResizeChart={setResearchHeight}
+        chart={chartNode}
+        analysis={analysisNode}
+      />
 
-      {!loading && stock && (
-        <section className="card tv-chart-card">
-          <StockTerminalChart
-            stock={stock}
-            theme={theme}
-            timeframe={timeframe}
-            onTimeframeChange={setTimeframe}
-            showSma={showSmaChart}
-            onShowSmaChange={setShowSmaChart}
-          />
+      {/* 5–7. Supporting Evidence, Levels, Full Gemini Research & Historical Performance */}
+      <hr className="ws-divider" />
+      <section id="cf-details-anchor" className="cf-details-section" aria-label="Supporting research details">
+        <div className="underline-tabs-bar" role="tablist" aria-label="Supporting evidence sections">
+          {DETAIL_TABS.map((t) => (
+            <button
+              key={t.key}
+              type="button"
+              role="tab"
+              aria-selected={detailTab === t.key}
+              className="u-tab"
+              onClick={() => setDetailTab(t.key)}
+            >
+              <span>{t.label}</span>
+              {t.key === "gemini" && geminiLatest?.has_research === false && (
+                <span className="u-tab-count">Pending</span>
+              )}
+            </button>
+          ))}
+        </div>
 
-          {/* Compact Levels & Moving Averages Strip */}
-          <div className="levels-strip tv-levels-footer">
-            <div className="level-cell">
-              <span><span className="swatch" style={{ background: "var(--ema-20)" }} />EMA 20</span>
-              <strong>{fmtUsd(stock.ema_info?.ema_20)}</strong>
+        {detailTab === "levels" && (
+          <div className="grid-2" style={{ gap: 36, alignItems: "start" }}>
+            <div>
+              <PriceLevelsTable levels={levels} />
             </div>
-            <div className="level-cell">
-              <span><span className="swatch" style={{ background: "var(--ema-50)" }} />EMA 50</span>
-              <strong>{fmtUsd(stock.ema_info?.ema_50)}</strong>
-            </div>
-            <div className="level-cell">
-              <span><span className="swatch" style={{ background: "var(--ema-200)" }} />EMA 200</span>
-              <strong>{fmtUsd(stock.ema_info?.ema_200)}</strong>
-            </div>
-            <div className="level-cell">
-              <span><span className="swatch" style={{ background: "var(--sma-20)" }} />SMA 20</span>
-              <strong>{fmtUsd(stock.sma_info?.sma_20)}</strong>
-            </div>
-            <div className="level-cell">
-              <span><span className="swatch" style={{ background: "var(--sma-50)" }} />SMA 50</span>
-              <strong>{fmtUsd(stock.sma_info?.sma_50)}</strong>
-            </div>
-            <div className="level-cell">
-              <span><span className="swatch" style={{ background: "var(--sma-200)" }} />SMA 200</span>
-              <strong>{fmtUsd(stock.sma_info?.sma_200)}</strong>
-            </div>
-            {scored && (
-              <>
-                <div className="level-cell">
-                  <span>Score</span>
-                  <strong>{fmtNum(scored.breakout_score, 0)} / 100</strong>
+            <section className="ws-section">
+              <h2 className="ws-section-title">Quantitative vs Gemini</h2>
+              <AnalysisComparison
+                quantDirection={geminiLatest?.comparison?.quant_direction ?? fc?.market_direction}
+                quantAction={geminiLatest?.comparison?.quant_conclusion ?? fc?.label}
+                geminiDirection={geminiLatest?.comparison?.gemini_direction}
+                geminiAction={geminiLatest?.comparison?.gemini_conclusion}
+                agreement={
+                  geminiLatest?.has_research && geminiLatest.comparison
+                    ? geminiLatest.comparison.agreement_status
+                    : "Pending"
+                }
+                explanation={geminiLatest?.comparison?.disagreement_reason}
+                onOpenGemini={() => setDetailTab("gemini")}
+              />
+              {fc && (
+                <div style={{ marginTop: 20 }}>
+                  <PropertyList
+                    rows={[
+                      { label: "Quantitative verdict", value: fc.label },
+                      { label: "Market direction", value: fc.market_direction },
+                      { label: "Setup quality", value: `${fc.setup_quality} / 100${fc.setup_quality_label ? ` (${fc.setup_quality_label})` : ""}` },
+                      { label: "Next trigger", value: fc.next_trigger || "—" },
+                    ]}
+                  />
                 </div>
-                <div className="level-cell">
-                  <span>Stop Loss</span>
-                  <strong className="neg">{fmtUsd(scored.invalidation_level)}</strong>
+              )}
+            </section>
+          </div>
+        )}
+
+        {detailTab === "technical" && (
+          <div className="page-stack">
+            <section className="ws-section">
+              <h2 className="ws-section-title">Multi-timeframe alignment</h2>
+              <div className="table-wrapper">
+                <table className="data-table">
+                  <thead>
+                    <tr>
+                      <th>Timeframe</th>
+                      <th>Role</th>
+                      <th>Trend</th>
+                      <th className="num">Close</th>
+                      <th className="num">RSI (14)</th>
+                      <th className="num">Support</th>
+                      <th className="num">Resistance</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {mtfRows.map((tf) => (
+                      <tr key={tf.timeframe}>
+                        <td style={{ fontWeight: 500 }}>{tf.timeframe}</td>
+                        <td className="secondary">{tf.role}</td>
+                        <td className={tf.trend === "Bullish" ? "pos" : tf.trend === "Bearish" ? "neg" : "warn"}>
+                          {tf.available ? tf.trend || tf.bias_label : "Unavailable"}
+                        </td>
+                        <td className="num">{fmtUsd(tf.close)}</td>
+                        <td className="num">{fmtNum(tf.rsi_14, 1)}</td>
+                        <td className="num">{fmtUsd(tf.support)}</td>
+                        <td className="num">{fmtUsd(tf.resistance)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </section>
+
+            <div className="grid-2">
+              <section className="ws-section">
+                <h2 className="ws-section-title">Indicators</h2>
+                <PropertyList
+                  rows={[
+                    { label: "EMA 20", value: fmtUsd(stock?.ema_info?.ema_20) },
+                    { label: "EMA 50", value: fmtUsd(stock?.ema_info?.ema_50) },
+                    { label: "EMA 200", value: fmtUsd(stock?.ema_info?.ema_200) },
+                    { label: "SMA 20 / 50 / 200", value: `${fmtUsd(stock?.sma_info?.sma_20)} / ${fmtUsd(stock?.sma_info?.sma_50)} / ${fmtUsd(stock?.sma_info?.sma_200)}` },
+                    { label: "RSI (14)", value: stock ? fmtNum(stock.ohlcv.rsi_14[stock.ohlcv.rsi_14.length - 1], 1) : "—" },
+                    { label: "MACD histogram", value: stock ? fmtNum(stock.ohlcv.macd_hist[stock.ohlcv.macd_hist.length - 1], 3) : "—" },
+                    { label: "Relative volume (20D)", value: stock ? `${fmtNum(stock.ohlcv.rvol_20[stock.ohlcv.rvol_20.length - 1], 2)}x` : "—" },
+                    { label: "Market structure", value: v2?.structure?.structure_regime || "—" },
+                    { label: "Prev day high / low", value: `${fmtUsd(v2?.structure?.pdh)} / ${fmtUsd(v2?.structure?.pdl)}` },
+                  ]}
+                />
+              </section>
+
+              <section className="ws-section">
+                <h2 className="ws-section-title">Fibonacci retracement</h2>
+                {fib ? (
+                  <>
+                    <div className="az-meta">{fib.direction} · 120-bar range {fmtUsd(fib.swing_low)} – {fmtUsd(fib.swing_high)}</div>
+                    <PropertyList rows={fib.levels.map((lv) => ({ label: lv.label, value: fmtUsd(lv.price) }))} />
+                  </>
+                ) : (
+                  <EmptyState title="Insufficient data" description="Not enough bars to compute swing Fibonacci levels." />
+                )}
+              </section>
+            </div>
+
+            {sc && (
+              <section className="ws-section">
+                <div className="ws-section-head">
+                  <h2 className="ws-section-title">Setup score breakdown</h2>
+                  <span className="ws-section-meta tabular">{sc.total_score} / {sc.max_score} · Heuristic, not win probability</span>
                 </div>
-              </>
+                <div className="table-wrapper">
+                  <table className="data-table">
+                    <thead>
+                      <tr>
+                        <th>Component</th>
+                        <th>Rationale</th>
+                        <th className="num">Score</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {sc.components.map((c) => (
+                        <tr key={c.name}>
+                          <td style={{ fontWeight: 500, whiteSpace: "nowrap" }}>{c.name}</td>
+                          <td className="secondary">{c.reason}</td>
+                          <td className="num">{c.points} / {c.max_points}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </section>
             )}
           </div>
-        </section>
-      )}
+        )}
 
-      {/* Calm Progressive Disclosure Sections */}
-      {!loading && stock && (
-        <>
-          {horizons.length > 0 && (
-            <details className="disclosure">
-              <summary>Forecast Scenarios (1D · 5D · 10D · 20D)</summary>
-              <div className="disclosure-body">
-                <div tabIndex={0} role="region" aria-label="Forecast table" className="table-wrapper">
+        {detailTab === "fundamentals" && (
+          <div className="grid-2">
+            <section className="ws-section">
+              <h2 className="ws-section-title">Company fundamentals</h2>
+              {fund ? (
+                <PropertyList
+                  rows={[
+                    { label: "Fundamental score", value: `${fund.fundamental_score} / 100` },
+                    { label: "Market cap", value: fund.market_cap ? `$${(fund.market_cap / 1e9).toFixed(1)}B` : "N/A" },
+                    { label: "P/E ratio", value: fund.pe_ratio ?? "—" },
+                    { label: "Forward P/E", value: fund.forward_pe ?? "—" },
+                    { label: "Revenue growth", value: fund.revenue_growth_pct != null ? `${fund.revenue_growth_pct}%` : "—" },
+                    { label: "Earnings growth", value: fund.earnings_growth_pct != null ? `${fund.earnings_growth_pct}%` : "—" },
+                    { label: "Gross margin", value: fund.gross_margin_pct != null ? `${fund.gross_margin_pct}%` : "—" },
+                    { label: "Operating margin", value: fund.operating_margin_pct != null ? `${fund.operating_margin_pct}%` : "—" },
+                    { label: "Net margin", value: fund.net_margin_pct != null ? `${fund.net_margin_pct}%` : "—" },
+                    { label: "Free cash flow", value: fund.free_cash_flow != null ? `$${(fund.free_cash_flow / 1e9).toFixed(2)}B` : "—" },
+                    { label: "Debt to equity", value: fund.debt_to_equity ?? "—" },
+                    { label: "Next earnings", value: fund.next_earnings_date || "—" },
+                  ]}
+                />
+              ) : (
+                <EmptyState
+                  title="Fundamentals unavailable"
+                  description="Switch to Swing or Investing mode, or wait for fundamental data to finish loading."
+                />
+              )}
+            </section>
+
+            <section className="ws-section">
+              <h2 className="ws-section-title">Risk &amp; position sizing</h2>
+              <div className="toolbar" style={{ gap: 12 }}>
+                <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, color: "var(--text-secondary)" }}>
+                  <span>Account ($)</span>
+                  <input className="input tabular" type="number" min="100" value={accountSize} onChange={(e) => setAccountSize(e.target.value)} style={{ width: 130 }} />
+                </label>
+                <label style={{ display: "flex", flexDirection: "column", gap: 4, fontSize: 12, color: "var(--text-secondary)" }}>
+                  <span>Risk budget ($)</span>
+                  <input className="input tabular" type="number" min="1" value={riskBudget} onChange={(e) => setRiskBudget(e.target.value)} style={{ width: 130 }} />
+                </label>
+                <button type="button" className="btn btn-sm" style={{ alignSelf: "flex-end" }} onClick={recalcSizing}>
+                  Calculate
+                </button>
+              </div>
+              {activeSizing && (
+                <PropertyList
+                  rows={[
+                    { label: "Entry / Stop reference", value: `${fmtUsd(activeSizing.entry_price)} / ${fmtUsd(activeSizing.stop_price)}` },
+                    { label: "Shares", value: String(activeSizing.shares) },
+                    { label: "Position value", value: fmtUsd(activeSizing.position_value_usd) },
+                    { label: "Max planned loss", value: fmtUsd(activeSizing.max_planned_loss_usd), tone: "negative" },
+                    { label: "Account allocation", value: `${fmtNum(activeSizing.account_allocation_pct, 1)}%` },
+                  ]}
+                />
+              )}
+            </section>
+          </div>
+        )}
+
+        {detailTab === "gemini" && (
+          geminiLatest?.has_research && geminiLatest.report ? (
+            <ResearchDocument
+              report={geminiLatest.report}
+              quantDirection={geminiLatest.comparison?.quant_direction ?? fc?.market_direction}
+              quantConclusion={geminiLatest.comparison?.quant_conclusion ?? fc?.label}
+              agreementOverride={geminiLatest.comparison?.agreement_status}
+              disagreementOverride={geminiLatest.comparison?.disagreement_reason}
+              scenarios={tp?.scenarios || null}
+              onRefresh={() => loadGemini()}
+            />
+          ) : (
+            <EmptyState
+              title="AI research pending."
+              description={`No genuine Gemini research report has been submitted for ${displayTicker} yet. Rule-based quantitative observations above are strictly separated from Gemini analysis.`}
+              codeHint={`python analyst.py analyze ${displayTicker}`}
+            />
+          )
+        )}
+
+        {detailTab === "history" && (
+          <div className="page-stack">
+            <section className="ws-section">
+              <h2 className="ws-section-title">Similar historical setups</h2>
+              {sim ? (
+                <>
+                  <PropertyList
+                    rows={[
+                      { label: "Matching occurrences", value: String(sim.sample_count) },
+                      { label: "Forward window", value: `${sim.horizon_bars} trading days` },
+                      { label: "Hit rate", value: sim.success_rate_pct !== null ? `${sim.success_rate_pct}%` : "Sample < 5" },
+                      { label: "Average return", value: sim.avg_return_pct !== null ? fmtPct(sim.avg_return_pct, true) : "—" },
+                      { label: "Max adverse excursion", value: sim.max_drawdown_pct !== null ? fmtPct(sim.max_drawdown_pct) : "—", tone: "negative" },
+                      { label: "Criteria", value: sim.criteria },
+                    ]}
+                  />
+                  <div className="az-meta">{sim.note}</div>
+                </>
+              ) : (
+                <EmptyState title="No historical scan available" />
+              )}
+            </section>
+
+            <section className="ws-section">
+              <h2 className="ws-section-title">Forecast scenarios (1D / 5D / 10D / 20D)</h2>
+              {horizons.length > 0 ? (
+                <div className="table-wrapper">
                   <table className="data-table">
                     <thead>
                       <tr>
@@ -442,109 +918,41 @@ export function StockExplorerView({
                         <th>Date</th>
                         <th className="num">Target</th>
                         <th className="num">80% Range</th>
-                        <th className="num">Direction</th>
-                        <th className="num">Proj RSI</th>
-                        <th className="num">Model</th>
+                        <th>Model</th>
                       </tr>
                     </thead>
                     <tbody>
                       {horizons.map((fh: any) => (
                         <tr key={fh.horizon_days}>
-                          <td className="mono"><strong>{fh.horizon_days}D</strong></td>
-                          <td className="mono">{fh.expiration_date}</td>
-                          <td className="num mono">{fmtUsd(fh.predicted_price)}</td>
-                          <td className="num mono">{fmtUsd(fh.predicted_low)}–{fmtUsd(fh.predicted_high)}</td>
-                          <td className="num">{fh.predicted_direction}</td>
-                          <td className="num mono">{fmtNum(fh.predicted_rsi, 1)}</td>
-                          <td className="num"><code style={{ fontSize: 11 }}>{fh.selected_model}</code></td>
+                          <td style={{ fontWeight: 500 }}>{fh.horizon_days}D</td>
+                          <td className="tabular secondary">{fh.expiration_date}</td>
+                          <td className="num">{fmtUsd(fh.predicted_price)}</td>
+                          <td className="num">{fmtUsd(fh.predicted_low)} – {fmtUsd(fh.predicted_high)}</td>
+                          <td className="mono secondary" style={{ fontSize: 12 }}>{fh.selected_model}</td>
                         </tr>
                       ))}
                     </tbody>
                   </table>
                 </div>
-                {horizons[2]?.rsi_note && <span className="card-sub">{horizons[2].rsi_note}</span>}
-              </div>
-            </details>
-          )}
-
-          {fund && (
-            <details className="disclosure">
-              <summary>Fundamentals &amp; Valuation ({fund.fundamental_score}/100)</summary>
-              <div className="disclosure-body">
-                <div className="grid-4">
-                  <div className="kpi-card"><div className="kpi-label">Market Cap</div><strong className="mono">{fund.market_cap ? `$${(fund.market_cap / 1e9).toFixed(1)}B` : "N/A"}</strong></div>
-                  <div className="kpi-card"><div className="kpi-label">P/E · Fwd P/E</div><strong className="mono">{fund.pe_ratio ?? "—"} · {fund.forward_pe ?? "—"}</strong></div>
-                  <div className="kpi-card"><div className="kpi-label">Rev / EPS Growth</div><strong className="mono">{fund.revenue_growth_pct ?? "—"}% / {fund.earnings_growth_pct ?? "—"}%</strong></div>
-                  <div className="kpi-card"><div className="kpi-label">Op / Net Margin</div><strong className="mono">{fund.operating_margin_pct ?? "—"}% / {fund.net_margin_pct ?? "—"}%</strong></div>
-                </div>
-                {scored && (
-                  <div className="card-sub">
-                    Entry: <span className="mono">{fmtUsd(scored.entry_zone_low)}–{fmtUsd(scored.entry_zone_high)}</span> ·
-                    Target: <span className="mono">{fmtUsd(scored.target_zone_low)}–{fmtUsd(scored.target_zone_high)}</span> ·
-                    Stop: <span className="mono">{fmtUsd(scored.invalidation_level)} ({fmtPct(scored.stop_distance_pct)})</span> ·
-                    R:R: <span className="mono">{fmtNum(scored.risk_to_reward, 2)}x</span>
-                  </div>
-                )}
-              </div>
-            </details>
-          )}
-
-          {scored && (
-            <details className="disclosure">
-              <summary>Checklist &amp; Risks</summary>
-              <div className="disclosure-body">
-                <div className="grid-2">
-                  <div>
-                    <strong style={{ display: "inline-flex", alignItems: "center", gap: 5, color: "var(--positive)" }}>
-                      <ShieldCheck size={14} aria-hidden="true" /> Supporting
-                    </strong>
-                    <ul style={{ margin: "6px 0 0 18px", padding: 0, fontSize: 12.5 }}>
-                      {(scored.supporting_conditions || []).map((s: string, i: number) => <li key={i}>{s}</li>)}
-                    </ul>
-                  </div>
-                  <div>
-                    <strong style={{ display: "inline-flex", alignItems: "center", gap: 5, color: "var(--warning)" }}>
-                      <AlertTriangle size={14} aria-hidden="true" /> Risks &amp; Warnings
-                    </strong>
-                    <ul style={{ margin: "6px 0 0 18px", padding: 0, fontSize: 12.5 }}>
-                      {(scored.contradicting_conditions || []).map((s: string, i: number) => <li key={i}>{s}</li>)}
-                    </ul>
-                  </div>
-                </div>
-              </div>
-            </details>
-          )}
-
-          <details className="disclosure">
-            <summary>Headlines &amp; Export Report / Chart</summary>
-            <div className="disclosure-body">
-              <div className="toolbar">
-                <label style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12.5, cursor: "pointer" }}>
-                  <input type="checkbox" checked={showSmaPng} onChange={(e) => setShowSmaPng(e.target.checked)} />
-                  Include SMA in exported PNG
-                </label>
-                <label style={{ display: "inline-flex", alignItems: "center", gap: 5, fontSize: 12.5, cursor: "pointer" }}>
-                  <input type="checkbox" checked={persistOpt} onChange={(e) => setPersistOpt(e.target.checked)} />
-                  Save to Prediction History
-                </label>
-                <button type="button" className="btn btn-primary btn-sm" onClick={handleRunAnalyze} disabled={submitting}>
-                  <Play size={12} aria-hidden="true" /> {submitting ? "Queuing…" : "Generate Full Report"}
-                </button>
-              </div>
-              {stock.news.length > 0 && (
-                <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
-                  {stock.news.slice(0, 5).map((n, i) => (
-                    <div key={i} className="card-sub">
-                      <span className="badge badge-neutral" style={{ marginRight: 6 }}>{n.classification}</span>
-                      <span style={{ color: "var(--ink)" }}>{n.title}</span> — {n.publisher}
-                    </div>
-                  ))}
-                </div>
+              ) : (
+                <EmptyState
+                  title="Switch to 1D timeframe for forecasts"
+                  description="Multi-horizon price forecasts are calculated from daily trading sessions."
+                />
               )}
-            </div>
-          </details>
-        </>
-      )}
-    </>
+            </section>
+
+            {quant?.metrics && (
+              <section className="ws-section">
+                <h2 className="ws-section-title">Quantitative statistics</h2>
+                <PropertyList
+                  rows={Object.entries(quant.metrics).map(([k, val]) => ({ label: k, value: String(val) }))}
+                />
+              </section>
+            )}
+          </div>
+        )}
+      </section>
+    </div>
   );
 }

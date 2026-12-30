@@ -34,19 +34,12 @@ function applyPref(pref: ThemePref): ResolvedTheme {
 }
 
 interface Props {
+  compact?: boolean;
   onResolvedChange: (theme: ResolvedTheme) => void;
 }
 
-export function ThemeToggle({ onResolvedChange }: Props) {
-  const [pref, setPref] = useState<ThemePref>(() => {
-    try {
-      const val = localStorage.getItem("color-scheme");
-      if (val === "light" || val === "dark") return val;
-    } catch {
-      /* ignore */
-    }
-    return "light";
-  });
+export function ThemeToggle({ compact = false, onResolvedChange }: Props) {
+  const [pref, setPref] = useState<ThemePref>(() => getStoredPref());
 
   useEffect(() => {
     const resolved = applyPref(pref);
@@ -71,14 +64,35 @@ export function ThemeToggle({ onResolvedChange }: Props) {
     };
   }, [pref, onResolvedChange]);
 
+  if (compact) {
+    const next: ThemePref = pref === "dark" ? "light" : "dark";
+    return (
+      <button
+        type="button"
+        className="theme-compact-btn"
+        title={`Switch to ${next} appearance`}
+        aria-label={`Switch to ${next} appearance`}
+        onClick={() => setPref(next)}
+      >
+        {pref === "dark" ? (
+          <Moon size={16} aria-hidden="true" />
+        ) : pref === "light" ? (
+          <Sun size={16} aria-hidden="true" />
+        ) : (
+          <Monitor size={16} aria-hidden="true" />
+        )}
+      </button>
+    );
+  }
+
   return (
-    <div className="theme-control" role="group" aria-label="Color theme">
+    <div className="theme-control" role="group" aria-label="Appearance">
       <button
         type="button"
         className="theme-btn"
         aria-pressed={pref === "light"}
         onClick={() => setPref("light")}
-        title="Light theme"
+        title="Light appearance"
       >
         <Sun size={13} aria-hidden="true" />
         <span>Light</span>
@@ -88,7 +102,7 @@ export function ThemeToggle({ onResolvedChange }: Props) {
         className="theme-btn"
         aria-pressed={pref === "dark"}
         onClick={() => setPref("dark")}
-        title="Dark theme"
+        title="Dark appearance"
       >
         <Moon size={13} aria-hidden="true" />
         <span>Dark</span>
@@ -98,10 +112,10 @@ export function ThemeToggle({ onResolvedChange }: Props) {
         className="theme-btn"
         aria-pressed={pref === "system"}
         onClick={() => setPref("system")}
-        title="Follow system theme"
+        title="Follow system appearance"
+        aria-label="Follow system appearance"
       >
         <Monitor size={13} aria-hidden="true" />
-        <span className="sr-only">System</span>
       </button>
     </div>
   );

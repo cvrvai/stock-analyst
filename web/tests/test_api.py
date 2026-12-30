@@ -91,6 +91,134 @@ def test_ai_screener_templates_and_natural_language_parsing():
     assert bj["mapped"] is False and "couldn't map" in bj["error_message"].lower()
 
 
+def test_v2_analysis_position_size_copilot_and_alerts():
+    av = client.get("/api/stock/INTC/analysis-v2?timeframe=1D&risk_budget=100&account_size=10000")
+    assert av.status_code == 200
+    aj = av.json()
+    assert aj["ticker"] == "INTC"
+    assert len(aj["lead_table"]) == 10
+    assert aj["setup_scoring"]["max_score"] == 100
+    assert len(aj["setup_scoring"]["components"]) == 8
+    assert sum(c["max_points"] for c in aj["setup_scoring"]["components"]) == 100
+    assert set(aj["modules"].keys()) == {"technical", "fundamental", "catalyst", "quantitative", "risk", "lead"}
+    assert set(aj["trade_plan"]["scenarios"].keys()) == {"bullish", "bearish", "neutral"}
+
+    # Position sizing math check
+    ps = client.post(
+        "/api/position-size",
+        json={"entry_price": 100.0, "stop_price": 95.0, "risk_budget_usd": 100.0, "account_size_usd": 10000.0},
+    )
+    assert ps.status_code == 200
+    pj = ps.json()
+    assert pj["shares"] == 20 and pj["max_planned_loss_usd"] == 100.0
+
+    # Copilot support + position size + alert creation + cleanup
+    cp_sup = client.post("/api/copilot/chat", json={"ticker": "INTC", "timeframe": "1D", "message": "Where is the strongest support?"})
+    assert cp_sup.status_code == 200
+    csj = cp_sup.json()
+    assert "draw_chart_level" in csj["tools_called"]
+    assert any(a["type"] == "draw_level" for a in csj["chart_actions"])
+
+    cp_al = client.post("/api/copilot/chat", json={"ticker": "INTC", "timeframe": "1D", "message": "Create an alert when resistance breaks"})
+    assert cp_al.status_code == 200
+    caj = cp_al.json()
+    assert caj["created_alert"] is not None
+    aid = caj["created_alert"]["alert_id"]
+    al_list = client.get("/api/alerts").json()
+    assert any(a["alert_id"] == aid for a in al_list)
+    assert client.delete(f"/api/alerts/{aid}").json()["deleted"] is True
+
+    # Copilot 5Y zero-lookahead backtest
+    cp_bt = client.post("/api/copilot/chat", json={"ticker": "INTC", "timeframe": "1D", "message": "Backtest this over 5 years"})
+    assert cp_bt.status_code == 200
+    assert cp_bt.json()["backtest_summary"] is not None
+    assert "total_trades" in cp_bt.json()["backtest_summary"]
+
+
+def test_final_conclusion_engine_across_four_stocks():
+    valid_labels = {
+        "STRONG BULLISH SETUP",
+        "BULLISH SETUP",
+        "WAIT FOR CONFIRMATION",
+        "NO VALID SETUP",
+        "BEARISH SETUP",
+        "STRONG BEARISH SETUP",
+        "INSUFFICIENT DATA",
+    }
+    for sym in ("INTC", "AAPL", "NVDA", "MSFT"):
+        r = client.get(f"/api/stock/{sym}/analysis-v2?timeframe=1D")
+        assert r.status_code == 200, f"{sym} failed: {r.text}"
+        body = r.json()
+        fc = body["final_conclusion"]
+        assert fc["label"] in valid_labels
+        assert fc["market_direction"] in ("Bullish", "Neutral", "Bearish")
+        assert fc["current_decision"] in ("Confirmed setup", "Wait", "No valid setup")
+        assert 0 <= fc["setup_quality"] <= 100
+        assert len(fc["explanation"]) >= 40
+        assert "bullish_evidence" in fc["why"] and "what_would_change" in fc["why"]
+        # Realistic target check: TP2 must never balloon to distant historical resistance
+        assert body["trade_plan"]["rr_ratios"]["tp2"] <= 4.5
+        assert body["fibonacci_levels"] is not None
+
+
+def test_wave15_horizons_canonical_levels_evidence_and_edge_cases():
+    # Horizons recalculate using horizon-specific timeframes
+    sw = client.get("/api/stock/INTC/analysis-v2?horizon=swing").json()
+    inv = client.get("/api/stock/INTC/analysis-v2?horizon=investing").json()
+    assert sw["horizon"] == "swing" and sw["horizon_timeframes"] == ["4H", "1D", "1W"]
+    assert inv["horizon"] == "investing" and inv["horizon_timeframes"] == ["1D", "1W", "1MO"]
+
+    # Exact % distance math on canonical ladder
+    pl = sw["price_levels"]
+    cur_p = pl["current_price"]
+    assert cur_p is not None and len(pl["ladder"]) >= 3
+    for row in pl["ladder"]:
+        expected = 0.0 if row["kind"] == "current" else round(((row["price"] - cur_p) / cur_p) * 100.0, 2)
+        assert abs(row["distance_pct"] - expected) <= 0.02
+
+    # Single source of truth sync across conclusion / structure / ladder
+    assert sw["structure"]["immediate_resistance"] == pl["immediate_resistance"]
+    assert sw["structure"]["immediate_support"] == pl["immediate_support"]
+    assert sw["bottom_summary"]["final_verdict"] == sw["final_conclusion"]["label"]
+
+    # 8-row Evidence Table + Hypothetical Conditional Plan + Smart Alert Presets + Similar Setups
+    ev = sw["final_conclusion"]["evidence_table"]
+    assert len(ev) == 8
+    assert {r["status"] for r in ev}.issubset({"Positive", "Negative", "Neutral", "Missing data"})
+    assert len(sw["smart_alert_presets"]) == 3
+    assert "conditional_plan" in sw["trade_plan"]
+    assert "sample_count" in sw["historical_similar_setups"]
+
+    # Smart alert CRUD with timeframe & confirmation type
+    al = client.post(
+        "/api/alerts",
+        json={
+            "ticker": "INTC",
+            "condition": "cross_above",
+            "target_price": 60.0,
+            "timeframe": "1D",
+            "confirmation_type": "candle_close",
+            "min_rvol": 1.2,
+            "note": "Wave 1.5 test",
+        },
+    )
+    assert al.status_code == 200
+    aj = al.json()
+    assert aj["confirmation_type"] == "candle_close" and aj["timeframe"] == "1D" and aj["min_rvol"] == 1.2
+    assert client.delete(f"/api/alerts/{aj['alert_id']}").json()["deleted"] is True
+
+    # Edge cases: insufficient historical data (15 rows)
+    import pandas as pd
+    import numpy as np
+    from web.backend.trade_planner import build_final_conclusion
+
+    tiny_df = pd.DataFrame(
+        {"Open": np.ones(15) * 50, "High": np.ones(15) * 51, "Low": np.ones(15) * 49, "Close": np.ones(15) * 50, "Volume": np.ones(15) * 1000}
+    )
+    res_tiny = build_final_conclusion("TINY", tiny_df, {}, {"alignment": "mixed"}, None, {}, None, {"total_score": 0}, {"has_valid_setup": False, "rr_ratios": {"tp2": 0}})
+    assert res_tiny["label"] == "INSUFFICIENT DATA"
+
+
 def test_predictions_detail_research_and_automations():
     pr = client.get("/api/predictions")
     assert pr.status_code == 200
@@ -180,3 +308,211 @@ def test_smart_search_intel_resolution_saved_store_and_html_report():
     rep_resp = client.get(daily_url)
     assert rep_resp.status_code == 200
     assert "text/html" in rep_resp.headers.get("content-type", "")
+
+
+def test_gemini_store_validation_immutability_and_evaluation(tmp_path):
+    import sqlite3
+    import numpy as np
+    import pandas as pd
+    import pytest
+    from datetime import date
+    from web.backend.gemini_store import GeminiResearchStore
+
+    test_db = tmp_path / "test_gemini.db"
+    store = GeminiResearchStore(db_path=test_db)
+
+    base_payload = {
+        "report_type": "stock_research",
+        "ticker": "TEST",
+        "company_name": "Test Corp",
+        "sector": "Technology",
+        "horizon": "swing",
+        "market_data_as_of": "2026-10-01",
+        "reference_price": 100.0,
+        "market_direction": "Bullish",
+        "final_conclusion": "BULLISH SETUP",
+        "summary": "Constructive pullback above rising EMA 20 with verified revenue acceleration and solid cash flow.",
+        "key_support": 95.0,
+        "key_resistance": 105.0,
+        "target_price": 108.0,
+        "invalidation_price": 94.0,
+        "supporting_evidence": ["Revenue +18% YoY"],
+        "opposing_evidence": ["Macro rate risk"],
+        "main_risks": ["Earnings volatility"],
+        "data_sources": [{"name": "Test Filing", "url": "https://example.com/filing", "published": "2026-10-01"}],
+        "research_origin": "gemini_manual",
+        "quant_direction_at_time": "Bearish",
+        "quant_conclusion_at_time": "BEARISH SETUP",
+    }
+
+    # Reject non-Gemini origin, short summary, and missing sources
+    for bad_patch in (
+        {"research_origin": "python_template"},
+        {"summary": "Too short"},
+        {"data_sources": []},
+    ):
+        bad = dict(base_payload, **bad_patch)
+        with pytest.raises(ValueError):
+            store.submit_gemini_research(bad, lookup_quant=False)
+
+    res = store.submit_gemini_research(base_payload, lookup_quant=False)
+    rep = res["report"]
+    assert rep["agreement_status"] == "Conflicting"
+    assert len(res["evaluations_created"]) == 4
+    assert [e["horizon_days"] for e in res["evaluations_created"]] == [1, 5, 10, 20]
+
+    # Verify SQLite immutability triggers block UPDATE and DELETE
+    conn = sqlite3.connect(str(test_db))
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute(
+            "UPDATE gemini_research_reports SET market_direction = 'Bearish' WHERE research_id = ?",
+            (rep["research_id"],),
+        )
+    with pytest.raises(sqlite3.IntegrityError):
+        conn.execute(
+            "DELETE FROM gemini_research_reports WHERE research_id = ?",
+            (rep["research_id"],),
+        )
+    conn.close()
+
+    # Evaluate 1D..20D using synthetic price path hitting target ($108+)
+    bdays = pd.bdate_range("2026-10-01", periods=30)
+    closes = np.linspace(100.0, 112.0, len(bdays))
+    synth_df = pd.DataFrame(
+        {"Open": closes - 0.5, "High": closes + 1.0, "Low": closes - 1.0, "Close": closes, "Volume": np.full(len(bdays), 1_000_000)},
+        index=bdays,
+    )
+    spy_closes = np.linspace(500.0, 510.0, len(bdays))
+    spy_df = pd.DataFrame(
+        {"Open": spy_closes, "High": spy_closes + 1.0, "Low": spy_closes - 1.0, "Close": spy_closes, "Volume": np.full(len(bdays), 5_000_000)},
+        index=bdays,
+    )
+    ev = store.evaluate_gemini_research(as_of_date=date(2026, 11, 20), price_map={"TEST": synth_df}, spy_df=spy_df)
+    assert ev["matured_found"] == 4
+    assert ev["evaluated"] == 4
+    perf = store.get_performance_summary()
+    assert perf["gemini_overall"]["directional_accuracy_pct"] == 100.0
+    assert perf["gemini_overall"]["spy_avg_return_pct"] is not None
+
+
+def test_gemini_api_endpoints_and_automations_timezone_metadata():
+    # Live INTC genuine Gemini research & AAPL honest pending state
+    intc = client.get("/api/gemini-research/latest/INTC")
+    assert intc.status_code == 200
+    ij = intc.json()
+    assert ij["has_research"] is True
+    assert ij["report"]["ticker"] == "INTC"
+    assert ij["report"]["research_origin"] in ("gemini_manual", "gemini_scheduled_automation")
+    assert ij["comparison"]["agreement_status"] in ("Aligned", "Mixed", "Conflicting")
+
+    aapl = client.get("/api/gemini-research/latest/AAPL")
+    assert aapl.status_code == 200
+    aj = aapl.json()
+    assert aj["has_research"] is False
+    assert aj["status_message"] == "AI research pending."
+
+    gr = client.get("/api/gemini-research")
+    assert gr.status_code == 200
+    gj = gr.json()
+    assert gj["counts_by_type"]["stock_research"] >= 1
+    assert "performance" in gj
+
+    gp = client.get("/api/gemini-research/performance")
+    assert gp.status_code == 200
+    assert set(gp.json()["by_horizon"].keys()) == {"1D", "5D", "10D", "20D"}
+
+    auto = client.get("/api/automations")
+    assert auto.status_code == 200
+    au = auto.json()
+    assert len(au["schedules"]) == 4
+    assert au["environment_status"]["market_timezone"] == "America/New_York"
+    assert au["environment_status"]["user_timezone"] == "Asia/Phnom_Penh"
+    assert au["environment_status"]["runs_when_pc_off"] is False
+    for s in au["schedules"]:
+        assert s["schedule_market_et"] and s["schedule_cambodia"]
+        assert s["next_execution_cambodia"] is not None
+
+
+def test_schedule_gates_and_dst_conversion():
+    import sys
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+
+    skill_dir = str(ROOT / ".agents" / "skills" / "stock-analyst" / "scripts")
+    if skill_dir not in sys.path:
+        sys.path.insert(0, skill_dir)
+    from automation_gate import evaluate_gate
+
+    # NYSE holiday closed
+    assert evaluate_gate("pre_market", target_date="2026-12-25")["should_run"] is False
+    # Early close Christmas Eve
+    ec = evaluate_gate("post_market", target_date="2026-12-24")
+    assert ec["should_run"] is True and ec["early_close"] is True
+    # Monthly first-Sunday rule
+    assert evaluate_gate("monthly", target_date="2027-01-03")["should_run"] is True
+    assert evaluate_gate("monthly", target_date="2027-01-10")["should_run"] is False
+    # EST vs EDT to Asia/Phnom_Penh
+    ny = ZoneInfo("America/New_York")
+    kh = ZoneInfo("Asia/Phnom_Penh")
+    assert datetime(2026, 12, 30, 8, 30, tzinfo=ny).astimezone(kh).hour == 20  # EST -> 8:30 PM ICT
+    assert datetime(2026, 7, 15, 8, 30, tzinfo=ny).astimezone(kh).hour == 19   # EDT -> 7:30 PM ICT
+
+
+def test_analyst_cli_analyze_json_smoke():
+    import json
+    import subprocess
+
+    proc = subprocess.run(
+        [sys.executable, str(ROOT / "analyst.py"), "analyze", "INTC", "--horizon", "swing"],
+        capture_output=True,
+        text=True,
+        timeout=90,
+        cwd=str(ROOT),
+    )
+    assert proc.returncode == 0, f"stderr: {proc.stderr}"
+    obj = json.loads(proc.stdout)
+    assert obj["command"] == "analyze"
+    assert obj["ticker"] == "INTC"
+    assert obj["current_price"] is not None
+    assert "quant_final_conclusion" in obj
+    assert "existing_gemini_research" in obj
+
+
+def test_15m_normalize_duplicate_close_and_day_trading_endpoint():
+    import pandas as pd
+    skill_dir = str(ROOT / ".agents" / "skills" / "stock-analyst" / "scripts")
+    if skill_dir not in sys.path:
+        sys.path.insert(0, skill_dir)
+    from market_data import _normalize_yf_ohlcv
+
+    idx = pd.date_range("2026-12-29 09:30", periods=5, freq="15min", tz="America/New_York")
+    # Simulate yfinance returning BOTH 'Adj Close' and 'Close' columns
+    raw_dup = pd.DataFrame(
+        {
+            "Adj Close": [57.1, 57.2, 57.3, 57.4, 57.5],
+            "Close": [57.1, 57.2, 57.3, 57.4, 57.5],
+            "High": [57.4, 57.5, 57.6, 57.7, 57.8],
+            "Low": [56.9, 57.0, 57.1, 57.2, 57.3],
+            "Open": [57.0, 57.1, 57.2, 57.3, 57.4],
+            "Volume": [100000, 110000, 120000, 130000, 140000],
+        },
+        index=idx,
+    )
+    norm = _normalize_yf_ohlcv(raw_dup, "INTC")
+    assert list(norm.columns) == ["Open", "High", "Low", "Close", "Volume"]
+    assert len(norm) == 5
+
+    # Simulate MultiIndex columns
+    mi_cols = pd.MultiIndex.from_tuples(
+        [("Adj Close", "INTC"), ("Close", "INTC"), ("High", "INTC"), ("Low", "INTC"), ("Open", "INTC"), ("Volume", "INTC")]
+    )
+    raw_mi = pd.DataFrame(raw_dup.to_numpy(), index=idx, columns=mi_cols)
+    norm_mi = _normalize_yf_ohlcv(raw_mi, "INTC")
+    assert list(norm_mi.columns) == ["Open", "High", "Low", "Close", "Volume"]
+    assert len(norm_mi) == 5
+
+    # Endpoint check: must never return 500 (200 with data, or honest 404 if feed unavailable)
+    r1 = client.get("/api/stock/INTC?timeframe=15M&include_forecast=false")
+    assert r1.status_code in (200, 404), f"Unexpected 15M status: {r1.status_code} {r1.text}"
+    r2 = client.get("/api/stock/INTC/analysis-v2?timeframe=15M&horizon=day")
+    assert r2.status_code in (200, 404), f"Unexpected 15M v2 status: {r2.status_code} {r2.text}"

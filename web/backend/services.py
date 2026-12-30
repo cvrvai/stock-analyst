@@ -49,7 +49,13 @@ from market_data import (  # noqa: E402
     FredMacroProvider,
     SECEdgarProvider,
     YFinanceMarketDataProvider,
+    _normalize_yf_ohlcv,
     resolve_universe,
+)
+from .market_structure import (  # noqa: E402
+    compute_market_structure,
+    compute_volume_profile,
+    get_market_session_status,
 )
 from market_intelligence import collect_market_intelligence  # noqa: E402
 from reporting import _md_to_html, render_stock_report  # noqa: E402
@@ -70,7 +76,36 @@ from storage import (  # noqa: E402
 )
 
 TICKER_RE = re.compile(r"^[A-Z0-9.\-\^]{1,12}$")
-VALID_TIMEFRAMES = {"1H", "4H", "1D", "1W"}
+VALID_TIMEFRAMES = {"1M", "5M", "15M", "30M", "1H", "4H", "1D", "1W", "1MO"}
+INTRADAY_TIMEFRAMES = {"1M", "5M", "15M", "30M", "1H", "4H"}
+
+
+def _fetch_extended_ohlcv(ticker: str, tf: str) -> tuple[pd.DataFrame, date, str, str, list[str]]:
+    """Fetch 1M/5M/15M/30M/1MO OHLCV cleanly from yfinance with explicit free-feed caps."""
+    import yfinance as yf
+
+    spec_map = {
+        "1M": ("1m", "5d", "Free yfinance 1M feed limited to ~5 trading days (delayed)."),
+        "5M": ("5m", "30d", "Free yfinance 5M feed limited to ~30 days (delayed)."),
+        "15M": ("15m", "60d", "Free yfinance 15M feed limited to ~60 days (delayed)."),
+        "30M": ("30m", "60d", "Free yfinance 30M feed limited to ~60 days (delayed)."),
+        "1MO": ("1mo", "10y", "Monthly bars cover up to 10 years (end-of-day/delayed)."),
+    }
+    interval, period, lim_note = spec_map[tf]
+    ck = f"ext_yf:{ticker}:{tf}"
+    cached = _cache_get(ck, ttl_seconds=120.0 if tf in ("1M", "5M") else 300.0)
+    if cached is not None:
+        return cached
+
+    raw = yf.download(ticker, period=period, interval=interval, progress=False, auto_adjust=False)
+    df = _normalize_yf_ohlcv(raw, ticker)
+    if df.empty:
+        raise DataUnavailableError(f"No verified {tf} data available for {ticker}")
+    as_of = pd.Timestamp(df.index[-1]).date()
+    freshness = "delayed" if tf in ("1M", "5M", "15M", "30M") else "end-of-day"
+    res = (df, as_of, "yfinance", freshness, [lim_note])
+    _cache_set(ck, res)
+    return res
 
 _CACHE_LOCK = threading.Lock()
 _TTL_CACHE: dict[str, tuple[float, Any]] = {}
@@ -561,20 +596,56 @@ def get_stock_terminal_data(
     tkr, resolved_from = resolve_symbol(ticker)
     tf = validate_timeframe(timeframe)
     md = YFinanceMarketDataProvider()
-    period_map = {"1D": "3y", "1W": "5y", "4H": "730d", "1H": "730d"}
-    pkt = md.get_ohlcv(tkr, timeframe=tf, period=period_map[tf])
-    ind_df = compute_all_indicators(pkt.df)
+    if tf in ("1M", "5M", "15M", "30M", "1MO"):
+        raw_df, data_as_of, data_source, data_freshness, data_lims = _fetch_extended_ohlcv(tkr, tf)
+        pkt = None
+    else:
+        period_map = {"1D": "3y", "1W": "5y", "4H": "730d", "1H": "730d"}
+        pkt = md.get_ohlcv(tkr, timeframe=tf, period=period_map[tf])
+        raw_df = pkt.df
+        data_as_of = pkt.data_as_of
+        data_source = pkt.source
+        data_freshness = pkt.freshness
+        data_lims = pkt.limitations
+
+    ind_df = compute_all_indicators(raw_df)
     if ind_df.empty:
         raise DataUnavailableError(f"No indicator data available for {tkr} ({tf})")
     ind_df = ind_df[~ind_df.index.duplicated(keep="last")].sort_index()
+
+    # Additional V2 EMAs: EMA 9 & EMA 100
+    ind_df["ema_9"] = ind_df["Close"].astype(float).ewm(span=9, adjust=False).mean()
+    ind_df["ema_100"] = ind_df["Close"].astype(float).ewm(span=100, adjust=False).mean()
 
     ema_info = analyze_ema_conditions(ind_df)
     sma_info = analyze_sma_conditions(ind_df)
     patterns = detect_patterns(ind_df)
 
-    tail_n = 260 if tf in ("1D", "1W") else 300
-    view = ind_df.tail(tail_n)
-    dt_fmt = "%Y-%m-%d" if tf in ("1D", "1W") else "%Y-%m-%d %H:%M"
+    is_intraday = tf in INTRADAY_TIMEFRAMES
+    tail_n = 260 if not is_intraday else 300
+    view = ind_df.tail(tail_n).copy()
+
+    # Anchored VWAP from the visible window's lowest low
+    try:
+        anchor_pos = int(np.argmin(view["Low"].to_numpy(dtype=float)))
+        tp_s = (view["High"].astype(float) + view["Low"].astype(float) + view["Close"].astype(float)) / 3.0
+        vol_s = view["Volume"].astype(float).fillna(0.0)
+        avwap_vals = [np.nan] * len(view)
+        if anchor_pos < len(view):
+            cum_pv = (tp_s.iloc[anchor_pos:] * vol_s.iloc[anchor_pos:]).cumsum()
+            cum_v = vol_s.iloc[anchor_pos:].cumsum().replace(0.0, np.nan)
+            avwap_slice = (cum_pv / cum_v).to_numpy(dtype=float)
+            for k, val in enumerate(avwap_slice):
+                avwap_vals[anchor_pos + k] = val
+        view["anchored_vwap"] = avwap_vals
+    except Exception:
+        view["anchored_vwap"] = np.nan
+
+    structure = compute_market_structure(view, timeframe=tf)
+    volume_profile = compute_volume_profile(view, bins=20)
+    market_session = get_market_session_status()
+
+    dt_fmt = "%Y-%m-%d %H:%M" if is_intraday else "%Y-%m-%d"
 
     def _to_display_epoch(idx_val: Any) -> int:
         ts = pd.Timestamp(idx_val)
@@ -594,7 +665,7 @@ def get_stock_terminal_data(
         last_epoch = epoch
         keep_positions.append(pos)
         ts = pd.Timestamp(idx_val)
-        if ts.tzinfo is not None and tf not in ("1D", "1W"):
+        if ts.tzinfo is not None and is_intraday:
             ts = ts.tz_convert("America/New_York")
         dates.append(ts.strftime(dt_fmt))
         timestamps.append(epoch)
@@ -618,9 +689,12 @@ def get_stock_terminal_data(
         "avg_vol_20": _arr("avg_vol_20"),
         "rvol_20": _arr("rvol_20"),
         "volume_spike": [bool(x) if pd.notna(x) else False for x in view["volume_spike"].to_numpy()] if "volume_spike" in view.columns else [False] * len(view),
+        "ema_9": _arr("ema_9"),
         "ema_20": _arr("ema_20"),
         "ema_50": _arr("ema_50"),
+        "ema_100": _arr("ema_100"),
         "ema_200": _arr("ema_200"),
+        "anchored_vwap": _arr("anchored_vwap"),
         "sma_20": _arr("sma_20"),
         "sma_50": _arr("sma_50"),
         "sma_200": _arr("sma_200"),
@@ -655,12 +729,12 @@ def get_stock_terminal_data(
         "invalidation": None,
     }
 
-    if tf == "1D" and include_forecast:
-        fc_key = f"fc:{tkr}:{pkt.data_as_of.isoformat()}:{fast_forecast}"
+    if tf == "1D" and include_forecast and pkt is not None:
+        fc_key = f"fc:{tkr}:{data_as_of.isoformat()}:{fast_forecast}"
         fc = _cache_get(fc_key, ttl_seconds=600.0)
         if fc is None:
             os.environ["CUDA_VISIBLE_DEVICES"] = ""
-            fc = generate_multi_horizon_forecast(tkr, pkt.df, include_chronos=False, fast_mode=fast_forecast)
+            fc = generate_multi_horizon_forecast(tkr, raw_df, include_chronos=False, fast_mode=fast_forecast)
             _cache_set(fc_key, fc)
 
         info_key = f"info:{tkr}"
@@ -676,7 +750,7 @@ def get_stock_terminal_data(
             _cache_set(news_key, news_payload)
 
         intel = _get_market_intel_cached(refresh=False)
-        fund_payload = analyze_fundamentals(tkr, info.get("sector", "Unknown"), info, ref_date=pkt.data_as_of)
+        fund_payload = analyze_fundamentals(tkr, info.get("sector", "Unknown"), info, ref_date=data_as_of)
         apply_sector_peer_comparison([fund_payload])
         sec_score = intel.get("sector_score_map", {}).get(fund_payload["sector"], 50.0)
         scored_payload = score_stock(
@@ -717,10 +791,13 @@ def get_stock_terminal_data(
             "ticker": tkr,
             "resolved_from": resolved_from,
             "timeframe": tf,
-            "data_as_of": pkt.data_as_of.isoformat(),
-            "data_source": pkt.source,
-            "data_freshness": pkt.freshness,
-            "limitations": pkt.limitations,
+            "data_as_of": data_as_of.isoformat(),
+            "data_source": data_source,
+            "data_freshness": data_freshness,
+            "limitations": data_lims,
+            "market_session": market_session,
+            "structure": structure,
+            "volume_profile": volume_profile,
             "ohlcv": ohlcv,
             "ema_info": ema_info,
             "sma_info": sma_info,
@@ -1277,48 +1354,218 @@ def get_research_summary() -> dict[str, Any]:
     )
 
 
+SIDECAR_ID_MAP = {
+    "pre_market": "stock-analyst-daily-premarket",
+    "post_market": "stock-analyst-daily-postmarket",
+    "weekly": "stock-analyst-weekly-outlook",
+    "monthly": "stock-analyst-monthly-evaluation",
+}
+
+
+def _fmt_tz(dt_utc: datetime | None, tz_name: str) -> str | None:
+    if dt_utc is None:
+        return None
+    from zoneinfo import ZoneInfo
+
+    if dt_utc.tzinfo is None:
+        dt_utc = dt_utc.replace(tzinfo=ZoneInfo("UTC"))
+    loc = dt_utc.astimezone(ZoneInfo(tz_name))
+    return loc.strftime("%Y-%m-%d %H:%M %Z")
+
+
+def _schedule_display_times(key: str) -> dict[str, str]:
+    """Return DST-aware ET and Cambodia (Asia/Phnom_Penh) schedule descriptions."""
+    from zoneinfo import ZoneInfo
+
+    ny = ZoneInfo("America/New_York")
+    kh = ZoneInfo("Asia/Phnom_Penh")
+    now_ny = datetime.now(ny)
+    is_edt = bool(now_ny.dst() and now_ny.dst().total_seconds() > 0)
+    if key == "pre_market":
+        return {
+            "market_tz": "Mon–Fri 8:30 AM ET (1 hr pre-open)",
+            "cambodia_tz": "Mon–Fri 7:30 PM ICT (EDT)" if is_edt else "Mon–Fri 8:30 PM ICT (EST)",
+            "dst_note": "Winter EST = 8:30 PM ICT · Summer EDT = 7:30 PM ICT",
+        }
+    if key == "post_market":
+        return {
+            "market_tz": "Mon–Fri 4:30 PM ET (30 min post-close)",
+            "cambodia_tz": "Tue–Sat 3:30 AM ICT (EDT)" if is_edt else "Tue–Sat 4:30 AM ICT (EST)",
+            "dst_note": "Winter EST = 4:30 AM +1d ICT · Summer EDT = 3:30 AM +1d ICT",
+        }
+    if key == "weekly":
+        return {
+            "market_tz": "Sun 8:00 AM ET (EDT)" if is_edt else "Sun 7:00 AM ET (EST)",
+            "cambodia_tz": "Every Sun 7:00 PM ICT (Asia/Phnom_Penh)",
+            "dst_note": "Fixed Cambodia time; shifts 1 hr in ET across DST.",
+        }
+    if key == "monthly":
+        return {
+            "market_tz": "1st Sat 11:00 PM ET (EDT)" if is_edt else "1st Sat 10:00 PM ET (EST)",
+            "cambodia_tz": "1st Sun 10:00 AM ICT (Asia/Phnom_Penh)",
+            "dst_note": "First-Sunday rule enforced deterministically by automation_gate.py.",
+        }
+    return {"market_tz": "—", "cambodia_tz": "—", "dst_note": ""}
+
+
+def _calc_next_run_utc(key: str) -> datetime | None:
+    """Compute the next valid scheduled run timestamp in UTC using zoneinfo & XNYS calendar."""
+    from datetime import timedelta
+    from zoneinfo import ZoneInfo
+    from common import is_trading_day
+
+    ny = ZoneInfo("America/New_York")
+    kh = ZoneInfo("Asia/Phnom_Penh")
+    utc = ZoneInfo("UTC")
+    now_utc = datetime.now(utc)
+
+    if key in ("pre_market", "post_market"):
+        hr, mn = (8, 30) if key == "pre_market" else (16, 30)
+        now_ny = now_utc.astimezone(ny)
+        for delta in range(0, 14):
+            d = (now_ny + timedelta(days=delta)).date()
+            if not is_trading_day(d, "XNYS"):
+                continue
+            cand = datetime(d.year, d.month, d.day, hr, mn, tzinfo=ny).astimezone(utc)
+            if cand > now_utc:
+                return cand
+    elif key == "weekly":
+        now_kh = now_utc.astimezone(kh)
+        for delta in range(0, 14):
+            d = (now_kh + timedelta(days=delta)).date()
+            if d.weekday() == 6:
+                cand = datetime(d.year, d.month, d.day, 19, 0, tzinfo=kh).astimezone(utc)
+                if cand > now_utc:
+                    return cand
+    elif key == "monthly":
+        now_kh = now_utc.astimezone(kh)
+        for delta in range(0, 45):
+            d = (now_kh + timedelta(days=delta)).date()
+            if d.weekday() == 6 and 1 <= d.day <= 7:
+                cand = datetime(d.year, d.month, d.day, 10, 0, tzinfo=kh).astimezone(utc)
+                if cand > now_utc:
+                    return cand
+    return None
+
+
+def _probe_live_sidecars(target_ids: list[str]) -> dict[str, Any]:
+    """Best-effort read-only query of Antigravity LS RPCs if exposed in env."""
+    import json as _json
+    import re
+    import struct
+    import urllib.request
+
+    addr = os.environ.get("ANTIGRAVITY_LS_ADDRESS")
+    csrf = os.environ.get("ANTIGRAVITY_CSRF_TOKEN")
+    if not addr or not csrf:
+        return {"available": False, "sidecars": {}, "reason": "Antigravity LS env vars not exposed to web backend process"}
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    out: dict[str, Any] = {}
+    try:
+        req = urllib.request.Request(
+            f"http://{addr}/exa.language_server_pb.LanguageServerService/GetSidecars",
+            data=b"{}",
+            headers={"Content-Type": "application/json", "x-codeium-csrf-token": csrf},
+            method="POST",
+        )
+        with opener.open(req, timeout=1.5) as resp:
+            data = _json.loads(resp.read().decode("utf-8", "replace"))
+        for sc in data.get("sidecars", []):
+            sid = sc.get("sidecarId")
+            if sid in target_ids:
+                next_utc: str | None = None
+                try:
+                    body = _json.dumps({"sidecarId": sid, "tailLines": 50}).encode("utf-8")
+                    frame = struct.pack(">BI", 0, len(body)) + body
+                    lreq = urllib.request.Request(
+                        f"http://{addr}/exa.language_server_pb.LanguageServerService/GetSidecarLogs",
+                        data=frame,
+                        headers={"Content-Type": "application/connect+json", "x-codeium-csrf-token": csrf},
+                        method="POST",
+                    )
+                    with opener.open(lreq, timeout=1.5) as lresp:
+                        hdr = lresp.read(5)
+                        if len(hdr) == 5:
+                            flags, length = struct.unpack(">BI", hdr)
+                            if not (flags & 0x02):
+                                logs = _json.loads(lresp.read(length)).get("logs", "")
+                                marker = f'=== sidecar "{sid}" started at '
+                                tail = logs[logs.rfind(marker):] if marker in logs else logs
+                                m = re.findall(r"Next execution scheduled.*?at (\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) UTC", tail)
+                                if m:
+                                    next_utc = m[-1].replace(" ", "T") + "+00:00"
+                except Exception:
+                    pass
+                out[sid] = {
+                    "enabled": bool(sc.get("userConfig", {}).get("enabled", False)),
+                    "status": sc.get("status"),
+                    "last_error": sc.get("lastError"),
+                    "next_execution_utc": next_utc,
+                }
+        return {"available": True, "sidecars": out, "reason": None}
+    except Exception as exc:
+        return {"available": False, "sidecars": {}, "reason": f"Antigravity LS unreachable ({type(exc).__name__})"}
+
+
 def get_automations_status() -> dict[str, Any]:
+    import json as _json
+    from zoneinfo import ZoneInfo
+
     repo = _get_repo()
     cfg = get_automation_config().get("schedules", {})
-    schedules = []
-    for key, spec in cfg.items():
-        gate = evaluate_gate(job_type=spec.get("gate_job", key), repo=repo)
-        schedules.append(
-            {
-                "key": key,
-                "display_name": spec.get("display_name", key),
-                "cron": spec.get("cron"),
-                "description": spec.get("description"),
-                "freshness_sla_hours": spec.get("freshness_sla_hours"),
-                "gate": gate,
-            }
-        )
-
-    freshness = check_output_freshness()
-    for k, v in freshness.items():
-        if v.get("newest"):
-            v["newest_url"] = _to_formatted_report_url(v["newest"])
+    live_probe = _probe_live_sidecars(list(SIDECAR_ID_MAP.values()))
 
     with repo.session() as sess:
         runs = list(sess.scalars(select(AutomationRun).order_by(AutomationRun.started_at.desc()).limit(30)).all())
         mvs = list(sess.scalars(select(ModelVersion).order_by(ModelVersion.id.asc())).all())
         reps = list(sess.scalars(select(HistoricalReport).order_by(HistoricalReport.created_at.desc()).limit(25)).all())
 
-        run_rows = [
-            {
-                "run_id": rn.run_id,
-                "job_type": rn.job_type,
-                "run_date": rn.run_date.isoformat(),
-                "status": rn.status,
-                "started_at": rn.started_at.isoformat() if rn.started_at else None,
-                "finished_at": rn.finished_at.isoformat() if rn.finished_at else None,
-                "market_regime": rn.market_regime,
-                "data_freshness": rn.data_freshness,
-                "idempotency_key": rn.idempotency_key,
-                "error_message": rn.error_message,
-            }
-            for rn in runs
-        ]
+        run_rows = []
+        for rn in runs:
+            dur_s: float | None = None
+            if rn.started_at and rn.finished_at:
+                try:
+                    dur_s = round(max(0.0, (rn.finished_at - rn.started_at).total_seconds()), 1)
+                except Exception:
+                    dur_s = None
+            summary_obj: dict[str, Any] = {}
+            try:
+                summary_obj = _json.loads(rn.summary_json or "{}")
+            except Exception:
+                summary_obj = {}
+            scan_block = summary_obj.get("scan") if isinstance(summary_obj.get("scan"), dict) else summary_obj
+            rep_block = summary_obj.get("report") if isinstance(summary_obj.get("report"), dict) else {}
+            stocks_analyzed = scan_block.get("scanned") if isinstance(scan_block, dict) else None
+            rep_paths = []
+            for p_cand in (scan_block.get("daily_report_path"), rep_block.get("markdown_path")):
+                if p_cand:
+                    rep_paths.append(p_cand)
+            selected_cnt = scan_block.get("selected") if isinstance(scan_block, dict) else None
+            reports_generated = len(rep_paths) + (int(selected_cnt) if selected_cnt else 0) if rep_paths or selected_cnt else 0
+            result_url = _to_formatted_report_url(rep_paths[0]) if rep_paths else None
+            started_dt = rn.started_at.replace(tzinfo=ZoneInfo("UTC")) if (rn.started_at and rn.started_at.tzinfo is None) else rn.started_at
+            finished_dt = rn.finished_at.replace(tzinfo=ZoneInfo("UTC")) if (rn.finished_at and rn.finished_at.tzinfo is None) else rn.finished_at
+
+            run_rows.append(
+                {
+                    "run_id": rn.run_id,
+                    "job_type": rn.job_type,
+                    "run_date": rn.run_date.isoformat(),
+                    "status": rn.status,
+                    "started_at": started_dt.isoformat() if started_dt else None,
+                    "finished_at": finished_dt.isoformat() if finished_dt else None,
+                    "started_at_cambodia": _fmt_tz(started_dt, "Asia/Phnom_Penh"),
+                    "finished_at_cambodia": _fmt_tz(finished_dt, "Asia/Phnom_Penh"),
+                    "duration_seconds": dur_s,
+                    "stocks_analyzed": stocks_analyzed,
+                    "reports_generated": reports_generated,
+                    "result_url": result_url,
+                    "market_regime": rn.market_regime,
+                    "data_freshness": rn.data_freshness,
+                    "idempotency_key": rn.idempotency_key,
+                    "error_message": rn.error_message,
+                }
+            )
         mv_rows = [
             {
                 "id": m.id,
@@ -1346,6 +1593,58 @@ def get_automations_status() -> dict[str, Any]:
             for rp in reps
         ]
 
+    schedules = []
+    for key, spec in cfg.items():
+        gate = evaluate_gate(job_type=spec.get("gate_job", key), repo=repo)
+        sid = SIDECAR_ID_MAP.get(key)
+        live = live_probe["sidecars"].get(sid) if (live_probe["available"] and sid) else None
+        tz_disp = _schedule_display_times(key)
+        calc_next = _calc_next_run_utc(key)
+        live_next_dt = None
+        if live and live.get("next_execution_utc"):
+            try:
+                live_next_dt = datetime.fromisoformat(live["next_execution_utc"])
+            except Exception:
+                live_next_dt = None
+        eff_next = live_next_dt or calc_next
+        last_run = next((r for r in run_rows if r["job_type"] == key), None)
+
+        schedules.append(
+            {
+                "key": key,
+                "sidecar_id": sid,
+                "display_name": spec.get("display_name", key),
+                "cron": spec.get("cron"),
+                "description": spec.get("description"),
+                "freshness_sla_hours": spec.get("freshness_sla_hours"),
+                "schedule_market_et": tz_disp["market_tz"],
+                "schedule_cambodia": tz_disp["cambodia_tz"],
+                "dst_note": tz_disp["dst_note"],
+                "live_metadata_available": bool(live),
+                "live_enabled": live["enabled"] if live else None,
+                "live_status": live["status"] if live else "Unavailable (LS not exposed)",
+                "live_last_error": live["last_error"] if live else None,
+                "next_execution_utc": eff_next.isoformat() if eff_next else None,
+                "next_execution_source": "sidecar_log" if live_next_dt else "calendar_calculated",
+                "next_execution_cambodia": _fmt_tz(eff_next, "Asia/Phnom_Penh"),
+                "next_execution_et": _fmt_tz(eff_next, "America/New_York"),
+                "last_execution": last_run["started_at_cambodia"] if last_run else None,
+                "last_status": last_run["status"] if last_run else "never_run",
+                "last_duration_seconds": last_run["duration_seconds"] if last_run else None,
+                "last_stocks_analyzed": last_run["stocks_analyzed"] if last_run else None,
+                "last_reports_generated": last_run["reports_generated"] if last_run else None,
+                "last_error": last_run["error_message"] if last_run else None,
+                "last_result_url": last_run["result_url"] if last_run else None,
+                "gate": gate,
+            }
+        )
+
+    freshness = check_output_freshness()
+    for k, v in freshness.items():
+        if v.get("newest"):
+            v["newest_url"] = _to_formatted_report_url(v["newest"])
+
+    audit_path = REPORTS_DIR / "GEMINI_ARCHITECTURE_AUDIT.md"
     return _clean_json(
         {
             "schedules": schedules,
@@ -1353,6 +1652,18 @@ def get_automations_status() -> dict[str, Any]:
             "recent_runs": run_rows,
             "model_versions": mv_rows,
             "historical_reports": rep_rows,
+            "environment_status": {
+                "backend_url": "http://127.0.0.1:8000",
+                "database_type": "Local SQLite (WAL + Immutability Triggers)",
+                "db_accessible": True,
+                "runs_when_pc_off": False,
+                "requires_antigravity_open": True,
+                "market_timezone": "America/New_York",
+                "user_timezone": "Asia/Phnom_Penh",
+                "live_sidecar_probe_available": live_probe["available"],
+                "live_sidecar_probe_note": live_probe["reason"],
+                "audit_report_url": _to_formatted_report_url(str(audit_path)) if audit_path.exists() else None,
+            },
         }
     )
 

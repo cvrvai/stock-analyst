@@ -131,12 +131,12 @@ export function PredictionsView({ theme }: Props) {
 
   return (
     <>
-      <section className="card">
-        <div className="card-header">
+      <section className="ws-section">
+        <div className="ws-section-head">
           <div>
-            <h2 className="card-title" style={{ fontSize: 16 }}>Immutable Prediction Registry &amp; Evaluation</h2>
-            <div className="card-sub">
-              Every prediction origin is strictly segregated. Historical predictions and chart hashes are protected by database triggers.
+            <h2 className="ws-section-title">Immutable prediction registry</h2>
+            <div className="ws-section-meta">
+              Origins are strictly segregated. Historical records and chart hashes are protected by database triggers.
             </div>
           </div>
           <div className="toolbar" role="group" aria-label="Prediction origin filter">
@@ -148,65 +148,65 @@ export function PredictionsView({ theme }: Props) {
           </div>
         </div>
 
-        {/* Origin-segregated KPI cards */}
-        <div className="grid-4" style={{ marginBottom: 14 }}>
+        {/* Clean hairline metric strip */}
+        <div className="metric-strip">
           {origin === "all" ? (
             <>
-              <div className="kpi-card">
-                <div className="kpi-label">Live Forward (Pending / Total)</div>
-                <div className="kpi-value">{seg.live_forward?.pending_predictions ?? 0} / {seg.live_forward?.total_predictions ?? 0}</div>
-                <div className="kpi-meta">Real forward tracking</div>
+              <div className="metric-item">
+                <div className="metric-label">Live forward (pending / total)</div>
+                <div className="metric-value">{seg.live_forward?.pending_predictions ?? 0} / {seg.live_forward?.total_predictions ?? 0}</div>
+                <div className="metric-meta">Forward tracking</div>
               </div>
-              <div className="kpi-card">
-                <div className="kpi-label">Replay Eval-Only Dir Acc</div>
-                <div className="kpi-value">
+              <div className="metric-item">
+                <div className="metric-label">Replay dir. acc (eval only)</div>
+                <div className="metric-value">
                   {seg.historical_replay?.overall?.evaluated_only_dir_acc_pct != null
                     ? `${seg.historical_replay.overall.evaluated_only_dir_acc_pct}%`
                     : "—"}
                 </div>
-                <div className="kpi-meta">n={seg.historical_replay?.overall?.n_evaluated ?? 0} evaluated</div>
+                <div className="metric-meta">n={seg.historical_replay?.overall?.n_evaluated ?? 0} evaluated</div>
               </div>
-              <div className="kpi-card">
-                <div className="kpi-label">Replay Incl. Invalidated</div>
-                <div className="kpi-value">
+              <div className="metric-item">
+                <div className="metric-label">Replay incl. invalidated</div>
+                <div className="metric-value">
                   {seg.historical_replay?.overall?.including_invalidated_dir_acc_pct != null
                     ? `${seg.historical_replay.overall.including_invalidated_dir_acc_pct}%`
                     : "—"}
                 </div>
-                <div className="kpi-meta">n={seg.historical_replay?.overall?.count ?? 0} (incl. {seg.historical_replay?.overall?.n_invalidated ?? 0} invalidated)</div>
+                <div className="metric-meta">n={seg.historical_replay?.overall?.count ?? 0}</div>
               </div>
-              <div className="kpi-card">
-                <div className="kpi-label">Replay Avg MAPE</div>
-                <div className="kpi-value">
+              <div className="metric-item">
+                <div className="metric-label">Replay avg MAPE</div>
+                <div className="metric-value">
                   {seg.historical_replay?.overall?.mape_pct != null ? `${seg.historical_replay.overall.mape_pct}%` : "—"}
                 </div>
-                <div className="kpi-meta">Directional calls n={seg.historical_replay?.overall?.n_directional_calls ?? 0}</div>
+                <div className="metric-meta">Calls n={seg.historical_replay?.overall?.n_directional_calls ?? 0}</div>
               </div>
             </>
           ) : (
             <>
-              <div className="kpi-card">
-                <div className="kpi-label">Total / Pending ({origin})</div>
-                <div className="kpi-value">{seg[origin]?.total_predictions ?? 0} / {seg[origin]?.pending_predictions ?? 0}</div>
-                <div className="kpi-meta">{activeStats?.n_evaluated ?? 0} evaluated · {activeStats?.n_invalidated ?? 0} invalidated</div>
+              <div className="metric-item">
+                <div className="metric-label">Total / pending ({origin})</div>
+                <div className="metric-value">{seg[origin]?.total_predictions ?? 0} / {seg[origin]?.pending_predictions ?? 0}</div>
+                <div className="metric-meta">{activeStats?.n_evaluated ?? 0} evaluated · {activeStats?.n_invalidated ?? 0} invalidated</div>
               </div>
-              <div className="kpi-card">
-                <div className="kpi-label">Dir Acc (Evaluated Only)</div>
-                <div className="kpi-value">{activeStats?.evaluated_only_dir_acc_pct != null ? `${activeStats.evaluated_only_dir_acc_pct}%` : "—"}</div>
-                <div className="kpi-meta">Denominator n={activeStats?.n_evaluated ?? 0}</div>
+              <div className="metric-item">
+                <div className="metric-label">Dir. acc (eval only)</div>
+                <div className="metric-value">{activeStats?.evaluated_only_dir_acc_pct != null ? `${activeStats.evaluated_only_dir_acc_pct}%` : "—"}</div>
+                <div className="metric-meta">n={activeStats?.n_evaluated ?? 0}</div>
               </div>
-              <div className="kpi-card">
-                <div className="kpi-label">Dir Acc (Incl. Invalidated)</div>
-                <div className="kpi-value">{activeStats?.including_invalidated_dir_acc_pct != null ? `${activeStats.including_invalidated_dir_acc_pct}%` : "—"}</div>
-                <div className="kpi-meta">Denominator n={activeStats?.count ?? 0}</div>
+              <div className="metric-item">
+                <div className="metric-label">Dir. acc (incl. invalidated)</div>
+                <div className="metric-value">{activeStats?.including_invalidated_dir_acc_pct != null ? `${activeStats.including_invalidated_dir_acc_pct}%` : "—"}</div>
+                <div className="metric-meta">n={activeStats?.count ?? 0}</div>
               </div>
-              <div className="kpi-card">
-                <div className="kpi-label">Dir Calls Only / MAPE</div>
-                <div className="kpi-value" style={{ fontSize: 16 }}>
+              <div className="metric-item">
+                <div className="metric-label">Dir. calls / MAPE</div>
+                <div className="metric-value" style={{ fontSize: 17 }}>
                   {activeStats?.directional_calls_only_acc_pct != null ? `${activeStats.directional_calls_only_acc_pct}%` : "—"} ·{" "}
                   {activeStats?.mape_pct != null ? `${activeStats.mape_pct}%` : "—"}
                 </div>
-                <div className="kpi-meta">Dir calls n={activeStats?.n_directional_calls ?? 0}</div>
+                <div className="metric-meta">n={activeStats?.n_directional_calls ?? 0}</div>
               </div>
             </>
           )}

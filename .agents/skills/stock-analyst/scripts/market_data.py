@@ -105,28 +105,40 @@ def _normalize_yf_ohlcv(raw: pd.DataFrame, ticker: str) -> pd.DataFrame:
         else:
             df.columns = [c[0] for c in df.columns]
 
+    has_literal_close = any(str(c).strip().lower() == "close" for c in df.columns)
     col_map = {}
     for c in df.columns:
         low = str(c).strip().lower()
         if low == "open":
-            col_map[c] = "Open"
+            if "Open" not in col_map.values():
+                col_map[c] = "Open"
         elif low == "high":
-            col_map[c] = "High"
+            if "High" not in col_map.values():
+                col_map[c] = "High"
         elif low == "low":
-            col_map[c] = "Low"
-        elif low in ("close", "adj close"):
-            if "Close" not in col_map.values() or low == "close":
+            if "Low" not in col_map.values():
+                col_map[c] = "Low"
+        elif low == "close":
+            if "Close" not in col_map.values():
+                col_map[c] = "Close"
+        elif low == "adj close" and not has_literal_close:
+            if "Close" not in col_map.values():
                 col_map[c] = "Close"
         elif low == "volume":
-            col_map[c] = "Volume"
+            if "Volume" not in col_map.values():
+                col_map[c] = "Volume"
 
     df = df.rename(columns=col_map)
+    df = df.loc[:, ~df.columns.duplicated(keep="first")]
     required = ["Open", "High", "Low", "Close", "Volume"]
     if not all(col in df.columns for col in required):
         return pd.DataFrame()
     df = df[required].copy()
     for col in required:
-        df[col] = pd.to_numeric(df[col], errors="coerce")
+        series = df[col]
+        if isinstance(series, pd.DataFrame):
+            series = series.iloc[:, 0]
+        df[col] = pd.to_numeric(series, errors="coerce")
     df = df.dropna(subset=["Open", "High", "Low", "Close"])
     df["Volume"] = df["Volume"].fillna(0.0)
     df = df[~df.index.duplicated(keep="last")].sort_index()

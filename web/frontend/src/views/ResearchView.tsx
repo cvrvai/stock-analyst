@@ -37,17 +37,17 @@ export function ResearchView({ theme, onSelectTicker }: Props) {
           x: rev.map((r) => r.mean_abs_shap),
           y: rev.map((r) => r.feature),
           marker: {
-            color: rev.map((r) => (r.mean_shap >= 0 ? (isDark ? "#4ADE80" : "#15803D") : isDark ? "#F87171" : "#DC2626")),
+            color: rev.map((r) => (r.mean_shap >= 0 ? (isDark ? "#55BD91" : "#16805A") : isDark ? "#F07878" : "#C64040")),
           },
           hovertemplate: "%{y}<br>Mean |SHAP|: %{x:.5f}<extra></extra>",
         },
       ],
       layout: {
-        paper_bgcolor: isDark ? "#111827" : "#FFFFFF",
-        plot_bgcolor: isDark ? "#111827" : "#FFFFFF",
-        font: { color: isDark ? "#E2E8F0" : "#0F172A", family: "Inter, sans-serif", size: 11.5 },
+        paper_bgcolor: isDark ? "#191919" : "#FFFFFF",
+        plot_bgcolor: isDark ? "#191919" : "#FFFFFF",
+        font: { color: isDark ? "#EDEDED" : "#252525", family: "Inter, system-ui, sans-serif", size: 11.5 },
         margin: { l: 195, r: 24, t: 12, b: 36 },
-        xaxis: { title: "Mean |SHAP| Impact (Log-Odds)", gridcolor: isDark ? "#1F2937" : "#E2E8F0" },
+        xaxis: { title: "Mean |SHAP| Impact (Log-Odds)", gridcolor: isDark ? "#2C2C2C" : "#E9E9E7" },
         yaxis: { automargin: true },
       },
     };
@@ -104,7 +104,7 @@ export function ResearchView({ theme, onSelectTicker }: Props) {
   ];
 
   return (
-    <>
+    <div className="page-stack">
       <div className="banner banner-warning">
         <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
           <FlaskConical size={16} aria-hidden="true" />
@@ -228,6 +228,6 @@ export function ResearchView({ theme, onSelectTicker }: Props) {
           </section>
         )}
       </div>
-    </>
+    </div>
   );
 }

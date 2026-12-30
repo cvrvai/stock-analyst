@@ -81,10 +81,10 @@ export function PredictionCompareModal({ predictionId, theme, onClose }: Props) 
   }, [predictionId]);
 
   const isDark = theme === "dark";
-  const bg = isDark ? "#111827" : "#FFFFFF";
-  const grid = isDark ? "#1F2937" : "#E2E8F0";
-  const ink = isDark ? "#E2E8F0" : "#0F172A";
-  const muted = isDark ? "#94A3B8" : "#64748B";
+  const bg = isDark ? "#191919" : "#FFFFFF";
+  const grid = isDark ? "#2C2C2C" : "#E9E9E7";
+  const ink = isDark ? "#EDEDED" : "#252525";
+  const muted = isDark ? "#999999" : "#737373";
 
   const chart = useMemo(() => {
     if (!detail) return null;

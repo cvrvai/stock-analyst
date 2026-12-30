@@ -440,3 +440,26 @@ export function computeVisibleAutoMeasure(
     p2: impulse.p2,
   };
 }
+
+/**
+ * Resolve vertical overlaps among right-edge chart pill labels while preserving order.
+ */
+export function deoverlapYPositions<T extends { id: string; y: number }>(
+  items: T[],
+  minGap = 17,
+  minY = 12,
+  maxY = 600
+): Map<string, number> {
+  const sorted = [...items].sort((a, b) => a.y - b.y);
+  const placed: { id: string; y: number }[] = [];
+  for (const item of sorted) {
+    let y = Math.max(minY, Math.min(maxY, item.y));
+    if (placed.length > 0 && y - placed[placed.length - 1].y < minGap) {
+      y = Math.min(maxY, placed[placed.length - 1].y + minGap);
+    }
+    placed.push({ id: item.id, y });
+  }
+  const out = new Map<string, number>();
+  for (const p of placed) out.set(p.id, p.y);
+  return out;
+}

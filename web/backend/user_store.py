@@ -69,6 +69,32 @@ class UserStore:
                 )
                 """
             )
+            conn.execute(
+                """
+                CREATE TABLE IF NOT EXISTS price_alerts (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    alert_id VARCHAR(64) UNIQUE NOT NULL,
+                    ticker VARCHAR(20) NOT NULL,
+                    condition VARCHAR(32) NOT NULL,
+                    target_price REAL NOT NULL,
+                    note TEXT DEFAULT '',
+                    timeframe VARCHAR(12) DEFAULT '1D',
+                    confirmation_type VARCHAR(32) DEFAULT 'price_cross',
+                    min_rvol REAL,
+                    status VARCHAR(24) DEFAULT 'active',
+                    triggered_at TEXT,
+                    created_at TEXT NOT NULL
+                )
+                """
+            )
+            # Non-destructive migration for existing price_alerts tables
+            existing_cols = {r[1] for r in conn.execute("PRAGMA table_info(price_alerts)").fetchall()}
+            if "timeframe" not in existing_cols:
+                conn.execute("ALTER TABLE price_alerts ADD COLUMN timeframe VARCHAR(12) DEFAULT '1D'")
+            if "confirmation_type" not in existing_cols:
+                conn.execute("ALTER TABLE price_alerts ADD COLUMN confirmation_type VARCHAR(32) DEFAULT 'price_cross'")
+            if "min_rvol" not in existing_cols:
+                conn.execute("ALTER TABLE price_alerts ADD COLUMN min_rvol REAL")
             conn.commit()
 
     def list_saved_stocks(self) -> list[dict[str, Any]]:
@@ -177,6 +203,86 @@ class UserStore:
     def delete_saved_snapshot(self, snapshot_id: str) -> bool:
         with self._lock, self._connect() as conn:
             cur = conn.execute("DELETE FROM saved_snapshots WHERE snapshot_id = ?", (snapshot_id,))
+            conn.commit()
+            return cur.rowcount > 0
+
+    def list_alerts(self, ticker: str | None = None) -> list[dict[str, Any]]:
+        with self._connect() as conn:
+            if ticker:
+                rows = conn.execute(
+                    "SELECT alert_id, ticker, condition, target_price, note, timeframe, confirmation_type, min_rvol, status, triggered_at, created_at "
+                    "FROM price_alerts WHERE ticker = ? ORDER BY created_at DESC",
+                    (ticker.strip().upper(),),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT alert_id, ticker, condition, target_price, note, timeframe, confirmation_type, min_rvol, status, triggered_at, created_at "
+                    "FROM price_alerts ORDER BY created_at DESC"
+                ).fetchall()
+        return [dict(r) for r in rows]
+
+    def create_alert(
+        self,
+        ticker: str,
+        condition: str,
+        target_price: float,
+        note: str = "",
+        timeframe: str = "1D",
+        confirmation_type: str = "price_cross",
+        min_rvol: float | None = None,
+    ) -> dict[str, Any]:
+        aid = str(uuid.uuid4())
+        now = _utc_now_iso()
+        tkr = ticker.strip().upper()
+        cond = condition.strip().lower()
+        if cond not in ("above", "below", "cross_above", "cross_below"):
+            cond = "above"
+        tf = timeframe.strip().upper() or "1D"
+        conf = confirmation_type.strip().lower()
+        if conf not in ("price_cross", "candle_close", "volume_confirm", "breakout_retest"):
+            conf = "price_cross"
+        rv = float(min_rvol) if min_rvol is not None else None
+        with self._lock, self._connect() as conn:
+            conn.execute(
+                "INSERT INTO price_alerts (alert_id, ticker, condition, target_price, note, timeframe, confirmation_type, min_rvol, status, triggered_at, created_at) "
+                "VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', NULL, ?)",
+                (aid, tkr, cond, round(float(target_price), 4), note.strip(), tf, conf, rv, now),
+            )
+            conn.commit()
+            row = conn.execute(
+                "SELECT alert_id, ticker, condition, target_price, note, timeframe, confirmation_type, min_rvol, status, triggered_at, created_at "
+                "FROM price_alerts WHERE alert_id = ?",
+                (aid,),
+            ).fetchone()
+        return dict(row)
+
+    def update_alert_status(self, alert_id: str, status: str) -> dict[str, Any] | None:
+        st = status.strip().lower()
+        if st not in ("active", "triggered", "paused", "dismissed"):
+            st = "active"
+        trig = _utc_now_iso() if st == "triggered" else None
+        with self._lock, self._connect() as conn:
+            if trig:
+                conn.execute(
+                    "UPDATE price_alerts SET status = ?, triggered_at = ? WHERE alert_id = ?",
+                    (st, trig, alert_id),
+                )
+            else:
+                conn.execute(
+                    "UPDATE price_alerts SET status = ? WHERE alert_id = ?",
+                    (st, alert_id),
+                )
+            conn.commit()
+            row = conn.execute(
+                "SELECT alert_id, ticker, condition, target_price, note, status, triggered_at, created_at "
+                "FROM price_alerts WHERE alert_id = ?",
+                (alert_id,),
+            ).fetchone()
+        return dict(row) if row else None
+
+    def delete_alert(self, alert_id: str) -> bool:
+        with self._lock, self._connect() as conn:
+            cur = conn.execute("DELETE FROM price_alerts WHERE alert_id = ?", (alert_id,))
             conn.commit()
             return cur.rowcount > 0
 

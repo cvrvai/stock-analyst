@@ -1,13 +1,20 @@
 import type {
   AiScreenerResult,
+  CopilotResponse,
   FormattedReport,
+  GeminiLatestPayload,
+  GeminiPerformancePayload,
+  GeminiResearchReport,
   JobRecord,
+  PositionSizing,
   PredictionDetailPayload,
+  PriceAlert,
   SavedSnapshot,
   SavedStock,
   ScreenerTemplate,
   SearchHit,
   StockPayload,
+  StockV2Analysis,
   UniverseTicker,
 } from "./types";
 
@@ -88,12 +95,71 @@ export const api = {
     fetchJson<PredictionDetailPayload>(`/api/predictions/${encodeURIComponent(id)}`),
   research: () => fetchJson<Record<string, any>>("/api/research"),
   automations: () => fetchJson<Record<string, any>>("/api/automations"),
+  geminiResearch: (params?: { report_type?: string; ticker?: string; origin?: string; direction?: string }) => {
+    const qs = new URLSearchParams();
+    if (params) {
+      for (const [k, v] of Object.entries(params)) {
+        if (v && v !== "all") qs.set(k, v);
+      }
+    }
+    return fetchJson<{
+      reports: GeminiResearchReport[];
+      counts_by_type: Record<string, number>;
+      performance: GeminiPerformancePayload;
+    }>(`/api/gemini-research?${qs.toString()}`);
+  },
+  geminiLatest: (ticker: string, horizon = "swing") =>
+    fetchJson<GeminiLatestPayload>(
+      `/api/gemini-research/latest/${encodeURIComponent(ticker)}?horizon=${encodeURIComponent(horizon)}`
+    ),
+  geminiPerformance: () => fetchJson<GeminiPerformancePayload>("/api/gemini-research/performance"),
+  triggerGeminiEvaluate: () =>
+    fetchJson<{ evaluation: Record<string, any>; performance: GeminiPerformancePayload }>(
+      "/api/gemini-research/evaluate",
+      { method: "POST" }
+    ),
   screenerTemplates: () => fetchJson<ScreenerTemplate[]>("/api/screener/templates"),
   runAiScreener: (prompt: string, refresh = false) =>
     fetchJson<AiScreenerResult>("/api/screener/ai", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ prompt, refresh }),
+    }),
+  analysisV2: (ticker: string, timeframe = "1D", horizon = "swing", riskBudget = 100, accountSize = 10000) =>
+    fetchJson<StockV2Analysis>(
+      `/api/stock/${encodeURIComponent(ticker)}/analysis-v2?timeframe=${encodeURIComponent(timeframe)}&horizon=${encodeURIComponent(horizon)}&risk_budget=${riskBudget}&account_size=${accountSize}`
+    ),
+  copilotChat: (body: { ticker: string; timeframe: string; message: string; risk_budget?: number; account_size?: number }) =>
+    fetchJson<CopilotResponse>("/api/copilot/chat", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  positionSize: (body: { entry_price: number; stop_price: number; risk_budget_usd: number; account_size_usd: number }) =>
+    fetchJson<PositionSizing>("/api/position-size", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  alerts: (ticker?: string) =>
+    fetchJson<PriceAlert[]>(ticker ? `/api/alerts?ticker=${encodeURIComponent(ticker)}` : "/api/alerts"),
+  createAlert: (body: {
+    ticker: string;
+    condition: string;
+    target_price: number;
+    note?: string;
+    timeframe?: string;
+    confirmation_type?: string;
+    min_rvol?: number | null;
+  }) =>
+    fetchJson<PriceAlert>("/api/alerts", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    }),
+  deleteAlert: (alertId: string) =>
+    fetchJson<{ deleted: boolean; alert_id: string }>(`/api/alerts/${encodeURIComponent(alertId)}`, {
+      method: "DELETE",
     }),
   triggerEvaluate: () => fetchJson<JobRecord>("/api/jobs/evaluate", { method: "POST" }),
   triggerScan: (universe = "core_multi_sector") =>

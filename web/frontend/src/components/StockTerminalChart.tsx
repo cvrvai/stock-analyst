@@ -19,19 +19,26 @@ import {
   type UTCTimestamp,
 } from "lightweight-charts";
 import {
+  ArrowDown,
   ChevronDown,
+  Eye,
+  EyeOff,
   Maximize2,
   Minimize2,
   Minus,
   MousePointer2,
   MoveRight,
+  PanelRight,
+  PenTool,
   RotateCcw,
   Ruler,
+  Settings2,
   SlidersHorizontal,
-  Sparkles,
+  Layers,
   Trash2,
   TrendingUp,
   Undo2,
+  X,
 } from "lucide-react";
 import {
   FIB_LEVELS,
@@ -39,6 +46,7 @@ import {
   computeVisibleAutoMeasure,
   computeVisibleAutoSR,
   computeVisibleAutoTrendlines,
+  deoverlapYPositions,
   loadAutoDrawPrefs,
   loadDrawings,
   saveAutoDrawPrefs,
@@ -48,10 +56,41 @@ import {
   type ChartPoint,
   type DrawingTool,
 } from "./chartDrawings";
-import type { ResolvedTheme, StockPayload } from "../types";
+import { ChartEvidenceLayer } from "./chart/ChartEvidenceLayer";
+import { SetupBoxLayer, computeSetupBoxLevels } from "./chart/SetupBoxLayer";
+import type {
+  AnalysisEvidence,
+  CopilotChartAction,
+  PriceLevelsPayload,
+  ResolvedTheme,
+  ScenarioKey,
+  StockPayload,
+  TradePlan,
+} from "../types";
 
-export type ChartTimeframe = "1H" | "4H" | "1D" | "1W";
+export type ChartTimeframe = "1M" | "5M" | "15M" | "30M" | "1H" | "4H" | "1D" | "1W" | "1MO";
+export type ChartMode = "simple" | "advanced";
+export type ChartPreset = "clean" | "trend" | "momentum" | "sr" | "fib" | "trade" | "custom";
 type LowerMode = "off" | "rsi" | "macd" | "stoch_rsi" | "adx" | "atr" | "obv";
+
+const CHART_PRESETS: { key: ChartPreset; label: string }[] = [
+  { key: "clean", label: "Clean" },
+  { key: "trend", label: "Trend" },
+  { key: "momentum", label: "Momentum" },
+  { key: "sr", label: "Support & Resistance" },
+  { key: "fib", label: "Fibonacci" },
+  { key: "trade", label: "Trade Setup" },
+];
+
+const CHART_MODE_KEY = "stock-analyst-chart-mode-v1";
+
+function loadChartMode(): ChartMode {
+  try {
+    return window.localStorage.getItem(CHART_MODE_KEY) === "advanced" ? "advanced" : "simple";
+  } catch {
+    return "simple";
+  }
+}
 
 interface Props {
   stock: StockPayload;
@@ -60,14 +99,63 @@ interface Props {
   onTimeframeChange: (tf: ChartTimeframe) => void;
   showSma?: boolean;
   onShowSmaChange?: (next: boolean) => void;
+  tradePlan?: TradePlan | null;
+  showTradePlan?: boolean;
+  onToggleTradePlan?: (next: boolean) => void;
+  canonicalLevels?: PriceLevelsPayload | null;
+  externalActionSeq?: number;
+  externalActions?: CopilotChartAction[];
+  mode?: ChartMode;
+  onModeChange?: (m: ChartMode) => void;
+  evidences?: AnalysisEvidence[];
+  hoveredEvidenceId?: string | null;
+  lockedEvidenceId?: string | null;
+  activeScenario?: ScenarioKey | null;
+  chartHeight?: number;
+  onAnnotationClick?: (evidenceId: string) => void;
+  onDismissEvidence?: () => void;
+  onBackToExplanation?: (evidenceId: string) => void;
+  fullscreenPanel?: React.ReactNode;
 }
 
-const TIMEFRAMES: ChartTimeframe[] = ["1H", "4H", "1D", "1W"];
+function getResponsiveViewport(
+  containerWidth: number,
+  isSimple: boolean,
+  expandForBox = false
+): {
+  rightGapBars: number;
+  lookbackBars: number;
+  isCompact: boolean;
+} {
+  if (containerWidth < 560) {
+    return {
+      rightGapBars: expandForBox ? 14 : 11,
+      lookbackBars: isSimple ? 40 : 48,
+      isCompact: true,
+    };
+  }
+  if (containerWidth < 960) {
+    return {
+      rightGapBars: expandForBox ? 24 : 15,
+      lookbackBars: isSimple ? 58 : 72,
+      isCompact: false,
+    };
+  }
+  return {
+    rightGapBars: expandForBox ? 36 : 20,
+    lookbackBars: isSimple ? 76 : 96,
+    isCompact: false,
+  };
+}
 
-const UP_COLOR = "#0ECB81";
-const DOWN_COLOR = "#F6465D";
-const UP_VOL = "rgba(14, 203, 129, 0.55)";
-const DOWN_VOL = "rgba(246, 70, 93, 0.55)";
+const PRIMARY_TIMEFRAMES: ChartTimeframe[] = ["15M", "1H", "4H", "1D", "1W"];
+const EXTRA_TIMEFRAMES: ChartTimeframe[] = ["1M", "5M", "30M", "1MO"];
+const INTRADAY_TFS = new Set<string>(["1M", "5M", "15M", "30M", "1H", "4H"]);
+
+const UP_COLOR = "#16805A";
+const DOWN_COLOR = "#C64040";
+const UP_VOL = "rgba(22, 128, 90, 0.42)";
+const DOWN_VOL = "rgba(198, 64, 64, 0.42)";
 
 const EMA_COLORS = {
   ema_20: "#F0B90B",
@@ -104,22 +192,22 @@ const DRAW_TOOLS: { key: DrawingTool; label: string; icon: React.ReactNode }[] =
 function getPalette(theme: ResolvedTheme) {
   const isDark = theme === "dark";
   return {
-    bg: isDark ? "#161A1E" : "#FFFFFF",
-    grid: isDark ? "#232931" : "#F1F5F9",
-    border: isDark ? "#2B3139" : "#E2E8F0",
-    text: isDark ? "#848E9C" : "#64748B",
-    crosshair: isDark ? "#64748B" : "#94A3B8",
-    labelBg: isDark ? "#2B3139" : "#334155",
+    bg: isDark ? "#191919" : "#FFFFFF",
+    grid: isDark ? "#262626" : "#F2F2F0",
+    border: isDark ? "#333333" : "#E9E9E7",
+    text: isDark ? "#999999" : "#737373",
+    crosshair: isDark ? "#666666" : "#999999",
+    labelBg: isDark ? "#2C2C2C" : "#252525",
     sma200: isDark ? SMA_COLORS.sma_200_dark : SMA_COLORS.sma_200_light,
-    neutralFc: isDark ? "#60A5FA" : "#2563EB",
-    rsiLine: isDark ? "#C084FC" : "#7C3AED",
+    neutralFc: isDark ? "#70A5F5" : "#2563EB",
+    rsiLine: isDark ? "#B084F5" : "#7C3AED",
     avgVol: "#06B6D4",
-    bbLine: isDark ? "#38BDF8" : "#0284C7",
-    bbMid: isDark ? "#64748B" : "#94A3B8",
-    vwap: "#F59E0B",
-    trendDraw: isDark ? "#F0B90B" : "#1D4ED8",
-    hlineDraw: isDark ? "#38BDF8" : "#0284C7",
-    markerText: isDark ? "#CBD5E1" : "#334155",
+    bbLine: isDark ? "#70A5F5" : "#0284C7",
+    bbMid: isDark ? "#666666" : "#94A3B8",
+    vwap: "#DFB45D",
+    trendDraw: isDark ? "#F0B90B" : "#2563EB",
+    hlineDraw: isDark ? "#70A5F5" : "#2563EB",
+    markerText: isDark ? "#EDEDED" : "#252525",
   };
 }
 
@@ -177,8 +265,49 @@ export function StockTerminalChart({
   onTimeframeChange,
   showSma: controlledSma,
   onShowSmaChange,
+  tradePlan = null,
+  showTradePlan = false,
+  onToggleTradePlan,
+  canonicalLevels = null,
+  externalActionSeq = 0,
+  externalActions = [],
+  mode: controlledMode,
+  onModeChange,
+  evidences = [],
+  hoveredEvidenceId = null,
+  lockedEvidenceId = null,
+  activeScenario = null,
+  chartHeight,
+  onAnnotationClick,
+  onDismissEvidence,
+  onBackToExplanation,
+  fullscreenPanel,
 }: Props) {
+  const [localMode, setLocalMode] = useState<ChartMode>(() => loadChartMode());
+  const [activePreset, setActivePreset] = useState<ChartPreset>("custom");
+  const [presetMenuOpen, setPresetMenuOpen] = useState(false);
+  const [showDrawRail, setShowDrawRail] = useState(false);
+  const [showAnalysisOverlays, setShowAnalysisOverlays] = useState(true);
+  const [analysisMenuOpen, setAnalysisMenuOpen] = useState(false);
+  const [showFullscreenPanel, setShowFullscreenPanel] = useState(false);
+  const [settingsMenuOpen, setSettingsMenuOpen] = useState(false);
+  const analysisMenuRef = useRef<HTMLDivElement | null>(null);
+  const presetMenuRef = useRef<HTMLDivElement | null>(null);
+  const settingsMenuRef = useRef<HTMLDivElement | null>(null);
+  const chartMode = controlledMode ?? localMode;
+  const isSimple = chartMode === "simple";
+  const setChartMode = (next: ChartMode) => {
+    try {
+      window.localStorage.setItem(CHART_MODE_KEY, next);
+    } catch {
+      /* ignore */
+    }
+    if (onModeChange) onModeChange(next);
+    else setLocalMode(next);
+  };
+
   const [showEma, setShowEma] = useState(true);
+  const [showEmaExtra, setShowEmaExtra] = useState(false); // EMA 9 & 100
   const [localSma, setLocalSma] = useState(false);
   const showSma = controlledSma !== undefined ? controlledSma : localSma;
   const toggleSma = () => {
@@ -189,17 +318,40 @@ export function StockTerminalChart({
 
   const [showBb, setShowBb] = useState(false);
   const [showVwap, setShowVwap] = useState(false);
+  const [showAvwap, setShowAvwap] = useState(false);
+  const [showPdhPdl, setShowPdhPdl] = useState(false);
+  const [showStructure, setShowStructure] = useState(false);
+  const [showSDZones, setShowSDZones] = useState(false);
+  const [showVolProfile, setShowVolProfile] = useState(false);
+  const [tfMenuOpen, setTfMenuOpen] = useState(false);
   const [autoPrefs, setAutoPrefs] = useState<AutoDrawPrefs>(() => loadAutoDrawPrefs());
   const [autoMenuOpen, setAutoMenuOpen] = useState(false);
   const [pinMsg, setPinMsg] = useState(false);
   const autoRailRef = useRef<HTMLDivElement | null>(null);
   const autoTopBtnRef = useRef<HTMLButtonElement | null>(null);
-  const [showForecast, setShowForecast] = useState(true);
+  const [showSetupBox, setShowSetupBox] = useState(false);
+  const isBoxVisible = showSetupBox || activeScenario === "bullish" || activeScenario === "bearish";
+  const isBoxVisibleRef = useRef(isBoxVisible);
+  isBoxVisibleRef.current = isBoxVisible;
+  const boxAxisLinesRef = useRef<IPriceLine[]>([]);
+  const toggleSetupBox = useCallback(
+    (next: boolean) => {
+      setShowSetupBox(next);
+      onToggleTradePlan?.(next);
+      if (next) setShowSDZones(true);
+    },
+    [onToggleTradePlan]
+  );
   const [showLevels, setShowLevels] = useState(false);
   const [lowerMode, setLowerMode] = useState<LowerMode>("off");
   const [isFullscreen, setIsFullscreen] = useState(false);
   const [indMenuOpen, setIndMenuOpen] = useState(false);
   const indMenuRef = useRef<HTMLDivElement | null>(null);
+  const [overrideLowerMode, setOverrideLowerMode] = useState<LowerMode | null>(null);
+  const evidencePriceLinesRef = useRef<IPriceLine[]>([]);
+  const prevViewRangeRef = useRef<{ from: number; to: number } | null>(null);
+  const lastZoomedLockIdRef = useRef<string | null>(null);
+  const effLowerMode: LowerMode = overrideLowerMode ?? lowerMode;
 
   // Persist Auto-Apply preferences so active tools follow across all stocks & timeframes
   useEffect(() => {
@@ -235,8 +387,33 @@ export function StockTerminalChart({
     setSelectedDrawingId((cur) => (cur === id ? null : cur));
   }, []);
 
-  const isIntraday = stock.timeframe === "1H" || stock.timeframe === "4H";
+  const isIntraday = INTRADAY_TFS.has(stock.timeframe);
   const hasForecast = Boolean(stock.forecast && stock.forecast.price_points && stock.forecast.price_points.length > 0);
+
+  // Apply validated chart actions dispatched by the AI Chart Copilot
+  useEffect(() => {
+    if (!externalActionSeq || !externalActions.length) return;
+    for (const act of externalActions) {
+      if (act.type === "draw_level" && typeof act.price === "number" && Number.isFinite(act.price)) {
+        const lastIdx = Math.max(0, stock.ohlcv.dates.length - 1);
+        setDrawings((prev) => [
+          ...prev,
+          {
+            id: `copilot-${Date.now()}-${Math.random()}`,
+            type: "hline",
+            p1: { logical: lastIdx, price: Number(act.price!.toFixed(2)) },
+            color: act.color || "#0ECB81",
+            label: act.label,
+          },
+        ]);
+      } else if (act.type === "enable_auto" && act.key) {
+        if (act.key === "trendlines" || act.key === "srLines" || act.key === "fib" || act.key === "measure") {
+          setAutoPrefs((prev) => ({ ...prev, [act.key!]: Boolean(act.value ?? true) }));
+        }
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [externalActionSeq]);
 
   // Load saved drawings whenever ticker/timeframe changes
   useEffect(() => {
@@ -251,13 +428,64 @@ export function StockTerminalChart({
     saveDrawings(chartKey, drawings);
   }, [chartKey, drawings]);
 
-  // Close Indicators or Auto-Apply popovers on outside click
+  const applyPreset = (preset: ChartPreset) => {
+    setActivePreset(preset);
+    setPresetMenuOpen(false);
+    if (preset === "clean") {
+      setShowEma(true); setShowEmaExtra(false); setShowBb(false); setShowVwap(false); setShowAvwap(false);
+      setShowPdhPdl(false); setShowStructure(false); setShowSDZones(false); setShowVolProfile(false);
+      setShowSetupBox(false); setShowLevels(false); setLowerMode("off");
+      setAutoPrefs({ trendlines: false, srLines: false, fib: false, measure: false });
+      onToggleTradePlan?.(false);
+    } else if (preset === "trend") {
+      setShowEma(true); setShowEmaExtra(false); setShowBb(false); setShowVwap(false); setShowAvwap(false);
+      setShowPdhPdl(false); setShowStructure(true); setShowSDZones(false); setShowVolProfile(false);
+      setShowSetupBox(false); setShowLevels(false); setLowerMode("off");
+      setAutoPrefs({ trendlines: true, srLines: false, fib: false, measure: false });
+      onToggleTradePlan?.(false);
+    } else if (preset === "momentum") {
+      setShowEma(true); setShowEmaExtra(false); setShowBb(true); setShowVwap(true); setShowAvwap(false);
+      setShowPdhPdl(false); setShowStructure(false); setShowSDZones(false); setShowVolProfile(false);
+      setShowSetupBox(false); setShowLevels(false); setLowerMode("rsi");
+      setAutoPrefs({ trendlines: false, srLines: false, fib: false, measure: false });
+      onToggleTradePlan?.(false);
+    } else if (preset === "sr") {
+      setShowEma(true); setShowEmaExtra(false); setShowBb(false); setShowVwap(false); setShowAvwap(false);
+      setShowPdhPdl(true); setShowStructure(false); setShowSDZones(true); setShowVolProfile(true);
+      setShowSetupBox(false); setShowLevels(false); setLowerMode("off");
+      setAutoPrefs({ trendlines: false, srLines: true, fib: false, measure: false });
+      onToggleTradePlan?.(false);
+    } else if (preset === "fib") {
+      setShowEma(true); setShowEmaExtra(false); setShowBb(false); setShowVwap(false); setShowAvwap(false);
+      setShowPdhPdl(false); setShowStructure(false); setShowSDZones(false); setShowVolProfile(false);
+      setShowSetupBox(false); setShowLevels(false); setLowerMode("off");
+      setAutoPrefs({ trendlines: false, srLines: false, fib: true, measure: false });
+      onToggleTradePlan?.(false);
+    } else if (preset === "trade") {
+      setShowEma(true); setShowEmaExtra(false); setShowBb(false); setShowVwap(false); setShowAvwap(false);
+      setShowPdhPdl(false); setShowStructure(false); setShowSDZones(true); setShowVolProfile(false);
+      setShowSetupBox(true); setShowLevels(false); setLowerMode("off");
+      setAutoPrefs({ trendlines: false, srLines: false, fib: false, measure: false });
+      onToggleTradePlan?.(true);
+    }
+  };
+
+  // Close popovers on outside click
   useEffect(() => {
-    if (!indMenuOpen && !autoMenuOpen) return;
+    if (!indMenuOpen && !autoMenuOpen && !presetMenuOpen && !analysisMenuOpen && !tfMenuOpen && !settingsMenuOpen) return;
     const onDown = (e: MouseEvent) => {
       const target = e.target as Node;
       if (indMenuOpen && indMenuRef.current && !indMenuRef.current.contains(target)) {
         setIndMenuOpen(false);
+      }
+      if (presetMenuOpen && presetMenuRef.current && !presetMenuRef.current.contains(target)) {
+        setPresetMenuOpen(false);
+      }
+      if (analysisMenuOpen && analysisMenuRef.current && !analysisMenuRef.current.contains(target)) {
+        setAnalysisMenuOpen(false);
+      }
+      if (settingsMenuOpen && settingsMenuRef.current && !settingsMenuRef.current.contains(target)) {
+        setSettingsMenuOpen(false);
       }
       if (
         autoMenuOpen &&
@@ -270,7 +498,7 @@ export function StockTerminalChart({
     };
     document.addEventListener("mousedown", onDown);
     return () => document.removeEventListener("mousedown", onDown);
-  }, [indMenuOpen, autoMenuOpen]);
+  }, [indMenuOpen, autoMenuOpen, presetMenuOpen, analysisMenuOpen, tfMenuOpen, settingsMenuOpen]);
 
   // Build normalized bar times & lookup maps
   const prepared = useMemo(() => {
@@ -394,16 +622,19 @@ export function StockTerminalChart({
   const candleRef = useRef<ISeriesApi<"Candlestick"> | null>(null);
   const markersRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
   const emaRefs = useRef<ISeriesApi<"Line">[]>([]);
+  const emaExtraRefs = useRef<ISeriesApi<"Line">[]>([]);
   const smaRefs = useRef<ISeriesApi<"Line">[]>([]);
   const sma200Ref = useRef<ISeriesApi<"Line"> | null>(null);
   const bbRefs = useRef<ISeriesApi<"Line">[]>([]);
   const vwapRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const avwapRef = useRef<ISeriesApi<"Line"> | null>(null);
+  const pdhLinesRef = useRef<IPriceLine[]>([]);
   const fcRefs = useRef<ISeriesApi<"Line">[]>([]);
   const fcEmaRefs = useRef<ISeriesApi<"Line">[]>([]);
   const fcSmaRefs = useRef<ISeriesApi<"Line">[]>([]);
   const fcSma200Ref = useRef<ISeriesApi<"Line"> | null>(null);
   const fcRsiRef = useRef<ISeriesApi<"Line"> | null>(null);
-  const levelLinesRef = useRef<IPriceLine[]>([]);
+  const levelLinesRef = useRef<{ line: IPriceLine; price: number; title: string }[]>([]);
 
   const scheduleOverlaySync = useCallback(() => {
     if (rafRef.current !== null) return;
@@ -439,7 +670,9 @@ export function StockTerminalChart({
         return;
       }
       if (e.key !== "Escape") return;
-      if (autoMenuOpen) {
+      if (tfMenuOpen) {
+        setTfMenuOpen(false);
+      } else if (autoMenuOpen) {
         setAutoMenuOpen(false);
       } else if (indMenuOpen) {
         setIndMenuOpen(false);
@@ -470,10 +703,20 @@ export function StockTerminalChart({
 
     const pal = getPalette(theme);
     const o = stock.ohlcv;
-    const baseHeight = isFullscreen ? Math.max(480, window.innerHeight - 98) : lowerMode === "off" ? 510 : 610;
+    const effLower: LowerMode = effLowerMode;
+    const baseHeight = isFullscreen
+      ? Math.max(480, window.innerHeight - 98)
+      : chartHeight
+      ? chartHeight
+      : effLower === "off"
+      ? 480
+      : 590;
+
+    const initWidth = el.clientWidth || 960;
+    const initVp = getResponsiveViewport(initWidth, isSimple, isBoxVisible);
 
     const chart = createChart(el, {
-      width: el.clientWidth || 800,
+      width: initWidth,
       height: baseHeight,
       layout: {
         background: { type: ColorType.Solid, color: pal.bg },
@@ -507,13 +750,14 @@ export function StockTerminalChart({
       },
       rightPriceScale: {
         borderColor: pal.border,
-        scaleMargins: { top: 0.14, bottom: 0.08 },
+        scaleMargins: { top: 0.14, bottom: 0.14 },
       },
       timeScale: {
         borderColor: pal.border,
         timeVisible: isIntraday,
         secondsVisible: false,
-        rightOffset: prepared.fcDates.length > 0 ? 4 : 6,
+        minBarSpacing: 3,
+        rightOffset: initVp.rightGapBars,
       },
       handleScroll: {
         mouseWheel: true,
@@ -662,6 +906,30 @@ export function StockTerminalChart({
     }
     emaRefs.current = emaSeries;
 
+    // Optional EMA 9 & EMA 100
+    const emaExtra: ISeriesApi<"Line">[] = [];
+    for (const [vals, color] of [
+      [o.ema_9, "#22C55E"],
+      [o.ema_100, "#6366F1"],
+    ] as const) {
+      const ls = chart.addSeries(
+        LineSeries,
+        {
+          color,
+          lineWidth: 1,
+          lineStyle: LineStyle.Dotted,
+          priceLineVisible: false,
+          lastValueVisible: false,
+          crosshairMarkerVisible: false,
+          visible: showEmaExtra,
+        },
+        0
+      );
+      ls.setData(buildLineData(vals));
+      emaExtra.push(ls);
+    }
+    emaExtraRefs.current = emaExtra;
+
     // Pane 0: Secondary SMA 20 / 50 / 200
     const smaSeries: ISeriesApi<"Line">[] = [];
     let s200Ref: ISeriesApi<"Line"> | null = null;
@@ -732,88 +1000,28 @@ export function StockTerminalChart({
     vwapLs.setData(buildLineData(o.vwap_20));
     vwapRef.current = vwapLs;
 
-    // Pane 0: Forecast dashed scenarios & projected indicators (1D)
-    const fcSeries: ISeriesApi<"Line">[] = [];
-    const fcEma: ISeriesApi<"Line">[] = [];
-    const fcSma: ISeriesApi<"Line">[] = [];
-    let fcS200: ISeriesApi<"Line"> | null = null;
+    // Optional Anchored VWAP (from visible swing low)
+    const avwapLs = chart.addSeries(
+      LineSeries,
+      {
+        color: "#A855F7",
+        lineWidth: 1,
+        lineStyle: LineStyle.SparseDotted,
+        priceLineVisible: false,
+        lastValueVisible: false,
+        crosshairMarkerVisible: false,
+        visible: showAvwap,
+      },
+      0
+    );
+    avwapLs.setData(buildLineData(o.anchored_vwap));
+    avwapRef.current = avwapLs;
 
-    if (prepared.fcDates.length > 0) {
-      for (const [dataArr, color] of [
-        [prepared.fcBull, UP_COLOR],
-        [prepared.fcNeut, pal.neutralFc],
-        [prepared.fcBear, DOWN_COLOR],
-      ] as const) {
-        if (dataArr.length > 1) {
-          const s = chart.addSeries(
-            LineSeries,
-            {
-              color,
-              lineWidth: 2,
-              lineStyle: LineStyle.Dashed,
-              priceLineVisible: false,
-              lastValueVisible: true,
-              crosshairMarkerVisible: true,
-              visible: showForecast,
-            },
-            0
-          );
-          s.setData(dataArr);
-          fcSeries.push(s);
-        }
-      }
-      for (const [dataArr, color] of [
-        [prepared.fcEma20, EMA_COLORS.ema_20],
-        [prepared.fcEma50, EMA_COLORS.ema_50],
-        [prepared.fcEma200, EMA_COLORS.ema_200],
-      ] as const) {
-        if (dataArr.length > 1) {
-          const s = chart.addSeries(
-            LineSeries,
-            {
-              color,
-              lineWidth: 1,
-              lineStyle: LineStyle.Dashed,
-              priceLineVisible: false,
-              lastValueVisible: false,
-              crosshairMarkerVisible: false,
-              visible: showForecast && showEma,
-            },
-            0
-          );
-          s.setData(dataArr);
-          fcEma.push(s);
-        }
-      }
-      for (const [dataArr, color, is200] of [
-        [prepared.fcSma20, SMA_COLORS.sma_20, false],
-        [prepared.fcSma50, SMA_COLORS.sma_50, false],
-        [prepared.fcSma200, pal.sma200, true],
-      ] as const) {
-        if (dataArr.length > 1) {
-          const s = chart.addSeries(
-            LineSeries,
-            {
-              color,
-              lineWidth: 1,
-              lineStyle: LineStyle.Dashed,
-              priceLineVisible: false,
-              lastValueVisible: false,
-              crosshairMarkerVisible: false,
-              visible: showForecast && showSma,
-            },
-            0
-          );
-          s.setData(dataArr);
-          fcSma.push(s);
-          if (is200) fcS200 = s;
-        }
-      }
-    }
-    fcRefs.current = fcSeries;
-    fcEmaRefs.current = fcEma;
-    fcSmaRefs.current = fcSma;
-    fcSma200Ref.current = fcS200;
+    // Parabolic dashed forecast curves removed in favor of SetupBoxLayer
+    fcRefs.current = [];
+    fcEmaRefs.current = [];
+    fcSmaRefs.current = [];
+    fcSma200Ref.current = null;
 
     // Pane 1: Synchronized Volume Histogram + AvgVol(20)
     const volSeries = chart.addSeries(
@@ -831,14 +1039,21 @@ export function StockTerminalChart({
 
     const avgVolSeries = chart.addSeries(
       LineSeries,
-      { color: pal.avgVol, lineWidth: 1, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false },
+      {
+        color: pal.avgVol,
+        lineWidth: 1,
+        priceLineVisible: false,
+        lastValueVisible: false,
+        crosshairMarkerVisible: false,
+        visible: !isSimple,
+      },
       1
     );
     avgVolSeries.setData(buildLineData(o.avg_vol_20));
 
-    // Pane 2: Optional Lower Indicator
-    let projRsiSeries: ISeriesApi<"Line"> | null = null;
-    if (lowerMode === "rsi") {
+    // Pane 2: Optional Lower Indicator (hidden in Simple Mode)
+    const projRsiSeries: ISeriesApi<"Line"> | null = null;
+    if (effLower === "rsi") {
       const rsiSeries = chart.addSeries(
         LineSeries,
         {
@@ -853,15 +1068,7 @@ export function StockTerminalChart({
       rsiSeries.setData(buildLineData(o.rsi_14));
       rsiSeries.createPriceLine({ price: 70, color: DOWN_COLOR, lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: "OB" });
       rsiSeries.createPriceLine({ price: 30, color: UP_COLOR, lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: "OS" });
-      if (prepared.fcRsi.length > 1) {
-        projRsiSeries = chart.addSeries(
-          LineSeries,
-          { color: pal.rsiLine, lineWidth: 1, lineStyle: LineStyle.Dashed, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, visible: showForecast },
-          2
-        );
-        projRsiSeries.setData(prepared.fcRsi);
-      }
-    } else if (lowerMode === "macd") {
+    } else if (effLower === "macd") {
       const histSeries = chart.addSeries(HistogramSeries, { priceLineVisible: false, lastValueVisible: false }, 2);
       const histData = [];
       for (let i = 0; i < prepared.len; i++) {
@@ -872,29 +1079,29 @@ export function StockTerminalChart({
       histSeries.setData(histData);
       chart.addSeries(LineSeries, { color: "#0EA5E9", lineWidth: 1, priceLineVisible: false, lastValueVisible: true }, 2).setData(buildLineData(o.macd));
       chart.addSeries(LineSeries, { color: "#F97316", lineWidth: 1, priceLineVisible: false, lastValueVisible: false }, 2).setData(buildLineData(o.macd_signal));
-    } else if (lowerMode === "stoch_rsi") {
+    } else if (effLower === "stoch_rsi") {
       const kLs = chart.addSeries(LineSeries, { color: "#3B82F6", lineWidth: 1, priceLineVisible: false, lastValueVisible: true, priceFormat: { type: "price", precision: 1, minMove: 0.1 } }, 2);
       kLs.setData(buildLineData(o.stoch_rsi_k));
       kLs.createPriceLine({ price: 80, color: DOWN_COLOR, lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: false, title: "" });
       kLs.createPriceLine({ price: 20, color: UP_COLOR, lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: false, title: "" });
       chart.addSeries(LineSeries, { color: "#F97316", lineWidth: 1, priceLineVisible: false, lastValueVisible: false }, 2).setData(buildLineData(o.stoch_rsi_d));
-    } else if (lowerMode === "adx") {
+    } else if (effLower === "adx") {
       const adxLs = chart.addSeries(LineSeries, { color: "#F0B90B", lineWidth: 2, priceLineVisible: false, lastValueVisible: true, priceFormat: { type: "price", precision: 1, minMove: 0.1 } }, 2);
       adxLs.setData(buildLineData(o.adx_14));
       adxLs.createPriceLine({ price: 25, color: pal.text, lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: false, title: "" });
       chart.addSeries(LineSeries, { color: UP_COLOR, lineWidth: 1, priceLineVisible: false, lastValueVisible: false }, 2).setData(buildLineData(o.plus_di_14));
       chart.addSeries(LineSeries, { color: DOWN_COLOR, lineWidth: 1, priceLineVisible: false, lastValueVisible: false }, 2).setData(buildLineData(o.minus_di_14));
-    } else if (lowerMode === "atr") {
+    } else if (effLower === "atr") {
       chart.addSeries(LineSeries, { color: "#FB923C", lineWidth: 2, priceLineVisible: false, lastValueVisible: true, priceFormat: { type: "price", precision: 2, minMove: 0.01 } }, 2).setData(buildLineData(o.atr_14));
-    } else if (lowerMode === "obv") {
+    } else if (effLower === "obv") {
       chart.addSeries(LineSeries, { color: "#38BDF8", lineWidth: 2, priceLineVisible: false, lastValueVisible: true, priceFormat: { type: "volume" } }, 2).setData(buildLineData(o.obv));
     }
     fcRsiRef.current = projRsiSeries;
 
     // Pane stretch factors & clean top/bottom margins on pane 2 so ticks never hit divider
     const panes = chart.panes();
-    if (lowerMode === "off") {
-      panes[0]?.setStretchFactor(3.3);
+    if (effLower === "off") {
+      panes[0]?.setStretchFactor(isSimple ? 4.0 : 3.3);
       panes[1]?.setStretchFactor(1.0);
     } else {
       panes[0]?.setStretchFactor(3.0);
@@ -905,7 +1112,26 @@ export function StockTerminalChart({
 
     // Apply initial S/R price lines
     levelLinesRef.current = [];
-    if (showLevels) {
+    if (isSimple) {
+      const immR = canonicalLevels?.immediate_resistance ?? stock.structure?.immediate_resistance ?? stock.levels.resistance;
+      const immS = canonicalLevels?.immediate_support ?? stock.structure?.immediate_support ?? stock.levels.support;
+      if (immR !== null && immR !== undefined && Number.isFinite(immR)) {
+        const title = initVp.isCompact ? "Res" : "Resistance";
+        levelLinesRef.current.push({
+          line: candleSeries.createPriceLine({ price: immR, color: DOWN_COLOR, lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title }),
+          price: immR,
+          title,
+        });
+      }
+      if (immS !== null && immS !== undefined && Number.isFinite(immS)) {
+        const title = initVp.isCompact ? "Sup" : "Support";
+        levelLinesRef.current.push({
+          line: candleSeries.createPriceLine({ price: immS, color: UP_COLOR, lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title }),
+          price: immS,
+          title,
+        });
+      }
+    } else if (showLevels) {
       const lv = stock.levels;
       for (const [price, color, title] of [
         [lv.resistance, "#F0B90B", "Res"],
@@ -913,17 +1139,18 @@ export function StockTerminalChart({
         [lv.invalidation, DOWN_COLOR, "Stop"],
       ] as [number | null, string, string][]) {
         if (price !== null && price !== undefined && Number.isFinite(price)) {
-          levelLinesRef.current.push(
-            candleSeries.createPriceLine({ price, color, lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title })
-          );
+          levelLinesRef.current.push({
+            line: candleSeries.createPriceLine({ price, color, lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title }),
+            price,
+            title,
+          });
         }
       }
     }
 
-    const showFcRoom = showForecast && prepared.fcDates.length > 0 ? Math.min(26, prepared.fcDates.length + 4) : 6;
     chart.timeScale().setVisibleLogicalRange({
-      from: Math.max(0, prepared.len - 110),
-      to: prepared.len + showFcRoom,
+      from: Math.max(0, prepared.len - initVp.lookbackBars),
+      to: prepared.len - 1 + initVp.rightGapBars,
     });
 
     requestAnimationFrame(() => {
@@ -964,7 +1191,10 @@ export function StockTerminalChart({
     const ro = new ResizeObserver((entries) => {
       const cr = entries[0]?.contentRect;
       if (!cr) return;
-      chart.applyOptions({ width: Math.max(300, Math.floor(cr.width)) });
+      const w = Math.max(300, Math.floor(cr.width));
+      const rvp = getResponsiveViewport(w, isSimple, isBoxVisibleRef.current);
+      chart.applyOptions({ width: w });
+      chart.timeScale().applyOptions({ rightOffset: rvp.rightGapBars });
       scheduleOverlaySync();
     });
     ro.observe(el);
@@ -983,19 +1213,24 @@ export function StockTerminalChart({
       candleRef.current = null;
       markersRef.current = null;
       emaRefs.current = [];
+      emaExtraRefs.current = [];
       smaRefs.current = [];
       sma200Ref.current = null;
       bbRefs.current = [];
       vwapRef.current = null;
+      avwapRef.current = null;
+      pdhLinesRef.current = [];
       fcRefs.current = [];
       fcEmaRefs.current = [];
       fcSmaRefs.current = [];
       fcSma200Ref.current = null;
       fcRsiRef.current = null;
       levelLinesRef.current = [];
+      evidencePriceLinesRef.current = [];
+      boxAxisLinesRef.current = [];
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [stock, lowerMode, isIntraday, prepared]);
+  }, [stock, effLowerMode, isIntraday, isSimple, prepared]);
 
   // Dynamic theme update without losing zoom
   useEffect(() => {
@@ -1026,47 +1261,280 @@ export function StockTerminalChart({
     scheduleOverlaySync();
   }, [theme, scheduleOverlaySync]);
 
-  // Fullscreen height resize
+  // Fullscreen & dynamic Research-mode height resize
   useEffect(() => {
     const chart = chartRef.current;
     const el = containerRef.current;
     if (!chart || !el) return;
-    const h = isFullscreen ? Math.max(480, window.innerHeight - 98) : lowerMode === "off" ? 510 : 610;
+    const h = isFullscreen
+      ? Math.max(480, window.innerHeight - 98)
+      : chartHeight
+      ? chartHeight
+      : effLowerMode === "off"
+      ? 480
+      : 590;
     chart.applyOptions({ width: el.clientWidth || 800, height: h });
     scheduleOverlaySync();
-  }, [isFullscreen, lowerMode, scheduleOverlaySync]);
+  }, [isFullscreen, chartHeight, effLowerMode, scheduleOverlaySync]);
 
-  // In-place overlay toggles
+  // Zero-reinit interactive Evidence Hover / Lock synchronization
   useEffect(() => {
-    emaRefs.current.forEach((s) => s.applyOptions({ visible: showEma }));
-    fcEmaRefs.current.forEach((s) => s.applyOptions({ visible: showForecast && showEma }));
-  }, [showEma, showForecast]);
+    const cs = candleRef.current;
+    const chart = chartRef.current;
+    // Remove previous temporary native price lines
+    if (cs) {
+      for (const pl of evidencePriceLinesRef.current) {
+        try {
+          cs.removePriceLine(pl);
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+    evidencePriceLinesRef.current = [];
+
+    const activeId = lockedEvidenceId || hoveredEvidenceId;
+    const activeEv = activeId ? evidences.find((e) => e.id === activeId && e.chartAvailable) || null : null;
+
+    // Reset temporary EMA emphasis to user preference
+    const wantEma = Boolean(activeEv && (activeEv.category === "moving_average" || activeEv.category === "trend"));
+    emaRefs.current.forEach((s, i) => {
+      if (wantEma) {
+        s.applyOptions({ visible: true, lineWidth: i === 0 ? 2 : 2 });
+      } else {
+        s.applyOptions({ visible: isSimple ? i < 2 : showEma, lineWidth: 1 });
+      }
+    });
+
+    // Add temporary axis price labels for active horizontal evidence & dedupe overlapping passive S/R lines
+    const evVp = getResponsiveViewport(containerRef.current?.clientWidth || 960, isSimple);
+    const activePrices: number[] = [];
+    if (cs && activeEv) {
+      const ref = activeEv.chartReferences;
+      if (ref.upperPrice !== undefined && ref.lowerPrice !== undefined) {
+        activePrices.push(ref.upperPrice, ref.lowerPrice);
+        evidencePriceLinesRef.current.push(
+          cs.createPriceLine({ price: ref.upperPrice, color: DOWN_COLOR, lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: evVp.isCompact ? "Hi" : "Range Hi" }),
+          cs.createPriceLine({ price: ref.lowerPrice, color: UP_COLOR, lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: evVp.isCompact ? "Lo" : "Range Lo" })
+        );
+      } else if (ref.price !== undefined && ["support", "resistance", "breakout", "breakdown"].includes(activeEv.category)) {
+        const col = activeEv.category === "breakout" || activeEv.category === "support" ? UP_COLOR : DOWN_COLOR;
+        const evTitle =
+          activeEv.category === "breakout"
+            ? evVp.isCompact ? "Trig" : "Trigger"
+            : activeEv.category === "breakdown"
+            ? evVp.isCompact ? "Inv" : "Invalid."
+            : "Level";
+        activePrices.push(ref.price);
+        evidencePriceLinesRef.current.push(
+          cs.createPriceLine({
+            price: ref.price,
+            color: col,
+            lineWidth: 1,
+            lineStyle: activeEv.status === "conditional" ? LineStyle.Dashed : LineStyle.Solid,
+            axisLabelVisible: true,
+            title: evTitle,
+          })
+        );
+      }
+    }
+
+    for (const entry of levelLinesRef.current) {
+      const overlapsActive =
+        isBoxVisible ||
+        activePrices.some((p) => Math.abs(p - entry.price) / Math.max(1e-6, entry.price) < 0.006);
+      entry.line.applyOptions({
+        lineVisible: !overlapsActive,
+        axisLabelVisible: !overlapsActive,
+        title: overlapsActive ? "" : entry.title,
+      });
+    }
+
+    // Only alter lower pane or viewport when LOCKED (click), never on hover!
+    if (lockedEvidenceId && activeEv) {
+      if (activeEv.category === "rsi" && lowerMode !== "rsi") {
+        setOverrideLowerMode("rsi");
+      } else if (activeEv.category === "macd" && lowerMode !== "macd") {
+        setOverrideLowerMode("macd");
+      } else if (activeEv.category !== "rsi" && activeEv.category !== "macd" && overrideLowerMode !== null) {
+        setOverrideLowerMode(null);
+      }
+
+      if (
+        chart &&
+        lastZoomedLockIdRef.current !== lockedEvidenceId &&
+        activeEv.chartReferences.startIdx !== undefined &&
+        activeEv.chartReferences.endIdx !== undefined
+      ) {
+        if (!prevViewRangeRef.current) {
+          const cur = chart.timeScale().getVisibleLogicalRange();
+          if (cur) prevViewRangeRef.current = { from: cur.from, to: cur.to };
+        }
+        const pad = evVp.isCompact ? 6 : 12;
+        const rightEnd = Math.max(
+          activeEv.chartReferences.endIdx + evVp.rightGapBars,
+          activeEv.chartReferences.endIdx >= prepared.len - 10
+            ? prepared.len - 1 + evVp.rightGapBars
+            : activeEv.chartReferences.endIdx + Math.round(evVp.rightGapBars * 0.75)
+        );
+        chart.timeScale().setVisibleLogicalRange({
+          from: Math.max(0, activeEv.chartReferences.startIdx - pad),
+          to: rightEnd,
+        });
+        lastZoomedLockIdRef.current = lockedEvidenceId;
+      }
+    } else if (!lockedEvidenceId) {
+      if (overrideLowerMode !== null) setOverrideLowerMode(null);
+      lastZoomedLockIdRef.current = null;
+      if (chart && prevViewRangeRef.current) {
+        chart.timeScale().setVisibleLogicalRange(prevViewRangeRef.current);
+        prevViewRangeRef.current = null;
+      }
+    }
+    scheduleOverlaySync();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hoveredEvidenceId, lockedEvidenceId, evidences, isSimple, showEma, effLowerMode, isBoxVisible]);
+
+  // In-place overlay toggles (Simple Mode keeps ONLY EMA 20 & EMA 50 + nearest Support/Resistance)
+  useEffect(() => {
+    emaRefs.current.forEach((s, i) => s.applyOptions({ visible: isSimple ? i < 2 : showEma }));
+  }, [showEma, isSimple]);
 
   useEffect(() => {
-    smaRefs.current.forEach((s) => s.applyOptions({ visible: showSma }));
-    fcSmaRefs.current.forEach((s) => s.applyOptions({ visible: showForecast && showSma }));
-  }, [showSma, showForecast]);
+    smaRefs.current.forEach((s) => s.applyOptions({ visible: !isSimple && showSma }));
+  }, [showSma, isSimple]);
 
   useEffect(() => {
-    bbRefs.current.forEach((s) => s.applyOptions({ visible: showBb }));
-  }, [showBb]);
+    bbRefs.current.forEach((s) => s.applyOptions({ visible: !isSimple && showBb }));
+  }, [showBb, isSimple]);
 
   useEffect(() => {
-    vwapRef.current?.applyOptions({ visible: showVwap });
-  }, [showVwap]);
+    vwapRef.current?.applyOptions({ visible: !isSimple && showVwap });
+  }, [showVwap, isSimple]);
 
   useEffect(() => {
-    fcRefs.current.forEach((s) => s.applyOptions({ visible: showForecast }));
-    fcEmaRefs.current.forEach((s) => s.applyOptions({ visible: showForecast && showEma }));
-    fcSmaRefs.current.forEach((s) => s.applyOptions({ visible: showForecast && showSma }));
-    fcRsiRef.current?.applyOptions({ visible: showForecast });
-  }, [showForecast, showEma, showSma]);
+    emaExtraRefs.current.forEach((s) => s.applyOptions({ visible: !isSimple && showEmaExtra }));
+  }, [showEmaExtra, isSimple]);
+
+  useEffect(() => {
+    avwapRef.current?.applyOptions({ visible: !isSimple && showAvwap });
+  }, [showAvwap, isSimple]);
 
   useEffect(() => {
     const cs = candleRef.current;
     if (!cs) return;
-    for (const pl of levelLinesRef.current) cs.removePriceLine(pl);
+    for (const pl of pdhLinesRef.current) cs.removePriceLine(pl);
+    pdhLinesRef.current = [];
+    if (!showPdhPdl || !stock.structure) return;
+    if (stock.structure.pdh !== null) {
+      pdhLinesRef.current.push(
+        cs.createPriceLine({ price: stock.structure.pdh, color: "#94A3B8", lineWidth: 1, lineStyle: LineStyle.Dotted, axisLabelVisible: true, title: "PDH" })
+      );
+    }
+    if (stock.structure.pdl !== null) {
+      pdhLinesRef.current.push(
+        cs.createPriceLine({ price: stock.structure.pdl, color: "#94A3B8", lineWidth: 1, lineStyle: LineStyle.Dotted, axisLabelVisible: true, title: "PDL" })
+      );
+    }
+  }, [showPdhPdl, stock.structure]);
+
+  // Sync Setup Box axis-only colored price tags & expand right breathing room when visible
+  useEffect(() => {
+    const cs = candleRef.current;
+    const chart = chartRef.current;
+    if (cs) {
+      for (const pl of boxAxisLinesRef.current) {
+        try {
+          cs.removePriceLine(pl);
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+    boxAxisLinesRef.current = [];
+
+    const vp = getResponsiveViewport(containerRef.current?.clientWidth || 960, isSimple, isBoxVisible);
+    if (chart) {
+      chart.timeScale().applyOptions({ rightOffset: vp.rightGapBars });
+      if (isBoxVisible && !lockedEvidenceId) {
+        const range = {
+          from: Math.max(0, prepared.len - vp.lookbackBars),
+          to: prepared.len - 1 + vp.rightGapBars,
+        };
+        chart.timeScale().setVisibleLogicalRange(range);
+        window.requestAnimationFrame(() => {
+          chartRef.current?.timeScale().setVisibleLogicalRange(range);
+          scheduleOverlaySync();
+        });
+      }
+    }
+
+    if (cs && isBoxVisible) {
+      const ema50Arr = stock.ohlcv.ema_50;
+      const ema50Last = ema50Arr && ema50Arr.length ? ema50Arr[ema50Arr.length - 1] : null;
+      const model = computeSetupBoxLevels({
+        dates: stock.ohlcv.dates,
+        ema50Last,
+        tradePlan,
+        structure: stock.structure,
+        canonicalLevels,
+        forecast: stock.forecast,
+        activeScenario,
+      });
+      if (model) {
+        const badgeSpecs: [number, string][] = [
+          [model.tp1, "#F0B90B"],
+          [model.entryPrice, "#64748B"],
+          [model.stopPrice, DOWN_COLOR],
+        ];
+        if (model.tp2) badgeSpecs.push([model.tp2, "#16A34A"]);
+        for (const [price, color] of badgeSpecs) {
+          if (Number.isFinite(price)) {
+            boxAxisLinesRef.current.push(
+              cs.createPriceLine({
+                price,
+                color,
+                lineWidth: 1,
+                lineVisible: false,
+                axisLabelVisible: true,
+                title: "",
+              })
+            );
+          }
+        }
+      }
+    }
+    scheduleOverlaySync();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isBoxVisible, activeScenario, tradePlan, canonicalLevels, stock, isSimple, effLowerMode]);
+
+  useEffect(() => {
+    const cs = candleRef.current;
+    if (!cs) return;
+    for (const entry of levelLinesRef.current) cs.removePriceLine(entry.line);
     levelLinesRef.current = [];
+    const vp = getResponsiveViewport(containerRef.current?.clientWidth || 960, isSimple);
+    if (isSimple) {
+      const immR = canonicalLevels?.immediate_resistance ?? stock.structure?.immediate_resistance ?? stock.levels.resistance;
+      const immS = canonicalLevels?.immediate_support ?? stock.structure?.immediate_support ?? stock.levels.support;
+      if (immR !== null && immR !== undefined && Number.isFinite(immR)) {
+        const title = vp.isCompact ? "Res" : "Resistance";
+        levelLinesRef.current.push({
+          line: cs.createPriceLine({ price: immR, color: DOWN_COLOR, lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title }),
+          price: immR,
+          title,
+        });
+      }
+      if (immS !== null && immS !== undefined && Number.isFinite(immS)) {
+        const title = vp.isCompact ? "Sup" : "Support";
+        levelLinesRef.current.push({
+          line: cs.createPriceLine({ price: immS, color: UP_COLOR, lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title }),
+          price: immS,
+          title,
+        });
+      }
+      return;
+    }
     if (!showLevels) return;
     const lv = stock.levels;
     for (const [price, color, title] of [
@@ -1075,12 +1543,14 @@ export function StockTerminalChart({
       [lv.invalidation, DOWN_COLOR, "Stop"],
     ] as [number | null, string, string][]) {
       if (price !== null && price !== undefined && Number.isFinite(price)) {
-        levelLinesRef.current.push(
-          cs.createPriceLine({ price, color, lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title })
-        );
+        levelLinesRef.current.push({
+          line: cs.createPriceLine({ price, color, lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title }),
+          price,
+          title,
+        });
       }
     }
-  }, [showLevels, stock]);
+  }, [showLevels, isSimple, stock, canonicalLevels]);
 
   // Coordinate conversion helper for SVG drawing overlay
   const pointToPx = useCallback((pt: ChartPoint): { x: number; y: number } | null => {
@@ -1146,10 +1616,10 @@ export function StockTerminalChart({
   function handleResetZoom() {
     const chart = chartRef.current;
     if (!chart) return;
-    const showFcRoom = showForecast && prepared.fcDates.length > 0 ? Math.min(26, prepared.fcDates.length + 4) : 6;
+    const vp = getResponsiveViewport(containerRef.current?.clientWidth || 960, isSimple, isBoxVisible);
     chart.timeScale().setVisibleLogicalRange({
-      from: Math.max(0, prepared.len - 110),
-      to: prepared.len + showFcRoom,
+      from: Math.max(0, prepared.len - vp.lookbackBars),
+      to: prepared.len - 1 + vp.rightGapBars,
     });
     scheduleOverlaySync();
   }
@@ -1192,6 +1662,20 @@ export function StockTerminalChart({
     window.setTimeout(() => setPinMsg(false), 1800);
   }
 
+  // Precompute non-overlapping vertical positions for all visible horizontal pills
+  const hlinePillYMap = useMemo(() => {
+    const items: { id: string; y: number }[] = [];
+    const cs = candleRef.current;
+    if (!cs) return new Map<string, number>();
+    for (const d of [...autoDrawings, ...drawings]) {
+      if (d.type !== "hline") continue;
+      const y = cs.priceToCoordinate(d.p1.price);
+      if (y !== null && Number.isFinite(y)) items.push({ id: d.id, y });
+    }
+    return deoverlapYPositions(items, 19, 12, Math.max(120, plotBounds.height - 12));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoDrawings, drawings, plotBounds.height, overlayTick]);
+
   // Render helper for a single drawing element inside the SVG overlay
   const renderDrawing = (d: ChartDrawing, isDraft = false, isAuto = false) => {
     const pal = getPalette(theme);
@@ -1218,7 +1702,7 @@ export function StockTerminalChart({
       const clampedY = Math.max(12, Math.min(plotBounds.height - 12, cy));
       return (
         <g
-          className={`tv-svg-close${isSelected ? " is-selected" : ""}`}
+          className={`tv-svg-close tv-close-reveal${isSelected ? " is-selected" : ""}`}
           style={{ pointerEvents: "all", cursor: "pointer" }}
           onPointerDown={(e) => {
             e.stopPropagation();
@@ -1234,11 +1718,30 @@ export function StockTerminalChart({
     };
 
     if (d.type === "hline") {
-      const pillText = d.label ? `${d.label} ${d.p1.price.toFixed(2)}` : d.p1.price.toFixed(2);
-      const pillW = d.label ? 74 : 54;
+      // Clean human-readable label with numeric price rendered strictly ONCE
+      const rawLbl = (d.label || "").replace(/\s*\$?\d+(?:\.\d+)?\s*$/g, "").trim();
+      const friendlyMap: Record<string, string> = {
+        "imm res": "Resistance",
+        "res": "Resistance",
+        "major res": "Major Resistance",
+        "r1": "Resistance 1",
+        "r2": "Resistance 2",
+        "imm sup": "Support",
+        "sup": "Support",
+        "major sup": "Major Support",
+        "s1": "Support 1",
+        "s2": "Support 2",
+        "alert": "Alert",
+      };
+      const niceLabel = friendlyMap[rawLbl.toLowerCase()] || rawLbl;
+      const pillText = niceLabel ? `${niceLabel} $${d.p1.price.toFixed(2)}` : `$${d.p1.price.toFixed(2)}`;
       const pillCol = d.color || pal.hlineDraw;
+      const closeSlot = isInteractive ? 15 : 0;
+      const pillW = Math.max(66, Math.ceil(pillText.length * 5.85) + 12) + closeSlot;
+      const pillX = plotBounds.width - pillW - 4;
+      const pillY = hlinePillYMap.get(d.id) ?? a.y;
       return (
-        <g key={d.id} opacity={op}>
+        <g key={d.id} className={`tv-drawing-item${isSelected ? " is-selected" : ""}`} opacity={isSelected ? 1 : 0.92}>
           {isInteractive && (
             <line
               x1={0}
@@ -1252,12 +1755,28 @@ export function StockTerminalChart({
               onContextMenu={rightClickDelete}
             />
           )}
-          <line x1={0} x2={plotBounds.width} y1={a.y} y2={a.y} stroke={pillCol} strokeWidth={isSelected ? 2.4 : isAuto ? 1.25 : 1.5} strokeDasharray="5 4" />
-          <rect x={plotBounds.width - pillW - 2} y={a.y - 9} width={pillW} height={18} rx={3} fill={pillCol} />
-          <text x={plotBounds.width - pillW / 2 - 2} y={a.y + 4} textAnchor="middle" fill="#FFFFFF" fontSize={10} fontWeight={600} className="mono">
-            {pillText}
-          </text>
-          {renderCloseBtn(plotBounds.width - pillW - 16, a.y)}
+          <line x1={0} x2={plotBounds.width} y1={a.y} y2={a.y} stroke={pillCol} strokeWidth={isSelected ? 2.2 : isAuto ? 1.15 : 1.3} strokeDasharray="4 4" />
+          <g style={isInteractive ? { pointerEvents: "all", cursor: "pointer" } : undefined} onPointerDown={selectDrawing}>
+            <rect x={pillX} y={pillY - 8} width={pillW} height={16} rx={3} fill={pillCol} />
+            <text x={pillX + 6} y={pillY + 3.2} fill="#FFFFFF" fontSize={9.5} fontWeight={600} className="mono">
+              {pillText}
+            </text>
+          </g>
+          {isInteractive && (
+            <g
+              className="tv-close-reveal"
+              style={{ pointerEvents: "all", cursor: "pointer" }}
+              onPointerDown={(e) => {
+                e.stopPropagation();
+                removeDrawing(d.id);
+              }}
+            >
+              <title>Remove line</title>
+              <rect x={pillX + pillW - 15} y={pillY - 8} width={15} height={16} rx={3} fill="rgba(0,0,0,0.28)" />
+              <line x1={pillX + pillW - 10} y1={pillY - 2.6} x2={pillX + pillW - 5} y2={pillY + 2.6} stroke="#FFFFFF" strokeWidth={1.5} strokeLinecap="round" />
+              <line x1={pillX + pillW - 5} y1={pillY - 2.6} x2={pillX + pillW - 10} y2={pillY + 2.6} stroke="#FFFFFF" strokeWidth={1.5} strokeLinecap="round" />
+            </g>
+          )}
         </g>
       );
     }
@@ -1453,16 +1972,17 @@ export function StockTerminalChart({
   const rangePct = op && hi !== null && lo !== null ? ((hi - lo) / op) * 100 : null;
   const barCls = (cl ?? 0) >= (op ?? 0) ? "tv-hud-up" : "tv-hud-down";
   const sma200Color = theme === "dark" ? SMA_COLORS.sma_200_dark : SMA_COLORS.sma_200_light;
-  const activeOverlayCount = [showEma, showSma, showBb, showVwap, autoPrefs.fib, showLevels, showForecast && hasForecast].filter(Boolean).length;
+  const activeOverlayCount = [showEma, showSma, showBb, showVwap, autoPrefs.fib, showLevels, showSDZones, showSetupBox].filter(Boolean).length;
+  const lockedEvidence = lockedEvidenceId ? evidences.find((e) => e.id === lockedEvidenceId) ?? null : null;
 
   return (
     <div className={`tv-chart-shell${isFullscreen ? " is-fullscreen" : ""}`}>
-      {/* Single Compact Standard Top Toolbar */}
+      {/* Simplified 3-Zone Chart Toolbar */}
       <div className="tv-toolbar">
+        {/* LEFT: Primary Timeframes */}
         <div className="tv-toolbar-left">
-          <span className="tv-toolbar-label">Time</span>
-          <div role="group" aria-label="Timeframe" style={{ display: "inline-flex", gap: 2 }}>
-            {TIMEFRAMES.map((tf) => (
+          <div role="group" aria-label="Timeframe" style={{ display: "inline-flex", gap: 2, position: "relative" }}>
+            {PRIMARY_TIMEFRAMES.map((tf) => (
               <button
                 key={tf}
                 type="button"
@@ -1473,42 +1993,41 @@ export function StockTerminalChart({
                 {tf}
               </button>
             ))}
+            <button
+              type="button"
+              className="tv-tf-btn mono"
+              aria-pressed={EXTRA_TIMEFRAMES.includes(timeframe)}
+              aria-expanded={tfMenuOpen}
+              onClick={() => setTfMenuOpen((v) => !v)}
+              title="More timeframes"
+            >
+              {EXTRA_TIMEFRAMES.includes(timeframe) ? timeframe : "More"}
+              <ChevronDown size={11} aria-hidden="true" />
+            </button>
+            {tfMenuOpen && (
+              <div className="tv-tf-popover" role="menu">
+                {EXTRA_TIMEFRAMES.map((tf) => (
+                  <button
+                    key={tf}
+                    type="button"
+                    className="tv-ind-radio mono"
+                    aria-pressed={timeframe === tf}
+                    onClick={() => {
+                      onTimeframeChange(tf);
+                      setTfMenuOpen(false);
+                    }}
+                  >
+                    {tf}
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
+        </div>
 
-          <span className="tv-sep" aria-hidden="true" />
-
-          <button type="button" className="tv-ind-btn" aria-pressed={showEma} onClick={() => setShowEma((v) => !v)}>
-            <span className="swatch" style={{ background: EMA_COLORS.ema_20 }} />
-            EMA
-          </button>
-          <button type="button" className="tv-ind-btn" aria-pressed={showSma} onClick={toggleSma}>
-            <span className="swatch" style={{ background: SMA_COLORS.sma_20 }} />
-            SMA
-          </button>
-          <button
-            type="button"
-            className="tv-ind-btn"
-            aria-pressed={autoPrefs.fib}
-            onClick={() => setAutoKey("fib", !autoPrefs.fib)}
-            title="Toggle Auto Fibonacci Retracement on visible swing high/low"
-          >
-            <span className="swatch" style={{ background: "#2196F3" }} />
-            Fib
-          </button>
-          <button
-            ref={autoTopBtnRef}
-            type="button"
-            className="tv-ind-btn"
-            aria-pressed={activeAutoCount > 0}
-            aria-expanded={autoMenuOpen}
-            onClick={() => setAutoMenuOpen((v) => !v)}
-            title="Auto-Apply Trendlines, S/R Lines, Fibonacci & Swing Measure"
-          >
-            <Sparkles size={12} aria-hidden="true" />
-            Auto{activeAutoCount > 0 ? ` (${activeAutoCount})` : ""}
-          </button>
-
-          {/* Categorized Indicators Popover */}
+        {/* CENTER: Indicators, Drawings, Analysis Overlays */}
+        <div className="tv-toolbar-center">
+          {/* Indicators Dropdown */}
           <div ref={indMenuRef} style={{ position: "relative" }}>
             <button
               type="button"
@@ -1516,97 +2035,334 @@ export function StockTerminalChart({
               aria-expanded={indMenuOpen}
               onClick={() => setIndMenuOpen((v) => !v)}
             >
-              Indicators ({activeOverlayCount + (lowerMode !== "off" ? 1 : 0)})
-              <ChevronDown size={13} aria-hidden="true" />
+              <SlidersHorizontal size={12} aria-hidden="true" />
+              <span>Indicators{activeOverlayCount + (effLowerMode !== "off" ? 1 : 0) > 0 ? ` (${activeOverlayCount + (effLowerMode !== "off" ? 1 : 0)})` : ""}</span>
+              <ChevronDown size={11} aria-hidden="true" />
             </button>
             {indMenuOpen && (
               <div className="tv-ind-popover" role="menu" aria-label="Chart indicators">
-                <div className="tv-ind-section">
-                  <div className="tv-ind-title">Price Overlays</div>
-                  <div className="tv-ind-grid">
-                    <label className="tv-ind-item">
-                      <input type="checkbox" checked={showEma} onChange={(e) => setShowEma(e.target.checked)} />
-                      <span>EMA (20 / 50 / 200)</span>
-                    </label>
-                    <label className="tv-ind-item">
-                      <input type="checkbox" checked={showSma} onChange={toggleSma} />
-                      <span>SMA (20 / 50 / 200)</span>
-                    </label>
-                    <label className="tv-ind-item">
-                      <input type="checkbox" checked={showBb} onChange={(e) => setShowBb(e.target.checked)} />
-                      <span>Bollinger Bands (20, 2)</span>
-                    </label>
-                    <label className="tv-ind-item">
-                      <input type="checkbox" checked={showVwap} onChange={(e) => setShowVwap(e.target.checked)} />
-                      <span>VWAP (20-bar)</span>
-                    </label>
-                    <label className="tv-ind-item">
-                      <input type="checkbox" checked={autoPrefs.fib} onChange={(e) => setAutoKey("fib", e.target.checked)} />
-                      <span>Auto Fibonacci Retracement</span>
-                    </label>
-                    <label className="tv-ind-item">
-                      <input type="checkbox" checked={showLevels} onChange={(e) => setShowLevels(e.target.checked)} />
-                      <span>S/R &amp; Stop Loss Lines</span>
-                    </label>
-                    {hasForecast && (
-                      <label className="tv-ind-item">
-                        <input type="checkbox" checked={showForecast} onChange={(e) => setShowForecast(e.target.checked)} />
-                        <span>AI Forecast Scenarios (1D)</span>
-                      </label>
-                    )}
-                  </div>
+                <div className="tv-ind-head">
+                  <strong>Indicators &amp; Presets</strong>
+                  <button
+                    type="button"
+                    className="tv-icon-btn"
+                    style={{ width: 22, height: 22 }}
+                    aria-label="Close indicators menu"
+                    onClick={() => setIndMenuOpen(false)}
+                  >
+                    <X size={13} aria-hidden="true" />
+                  </button>
                 </div>
-                <div className="tv-ind-section">
-                  <div className="tv-ind-title">Lower Panel</div>
-                  <div className="tv-ind-grid">
-                    {LOWER_OPTIONS.map((opt) => (
-                      <button
-                        key={opt.key}
-                        type="button"
-                        className="tv-ind-radio"
-                        aria-pressed={lowerMode === opt.key}
-                        onClick={() => {
-                          setLowerMode(opt.key);
-                          setIndMenuOpen(false);
-                        }}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
+
+                <div className="tv-ind-presets">
+                  {CHART_PRESETS.slice(0, 6).map((p) => (
+                    <button
+                      key={p.key}
+                      type="button"
+                      className="tv-ind-chip"
+                      aria-pressed={activePreset === p.key}
+                      onClick={() => {
+                        setChartMode("advanced");
+                        applyPreset(p.key);
+                      }}
+                    >
+                      {p.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="tv-ind-cols">
+                  <div className="tv-ind-section">
+                    <div className="tv-ind-title">Price Overlays</div>
+                    <div className="tv-ind-grid">
+                      <label className="tv-ind-item">
+                        <input
+                          type="checkbox"
+                          checked={showEma}
+                          onChange={(e) => {
+                            if (isSimple) setChartMode("advanced");
+                            setShowEma(e.target.checked);
+                          }}
+                        />
+                        <span>EMA (20/50/200)</span>
+                      </label>
+                      <label className="tv-ind-item">
+                        <input
+                          type="checkbox"
+                          checked={showSma}
+                          onChange={() => {
+                            if (isSimple) setChartMode("advanced");
+                            toggleSma();
+                          }}
+                        />
+                        <span>SMA (20/50/200)</span>
+                      </label>
+                      <label className="tv-ind-item">
+                        <input
+                          type="checkbox"
+                          checked={showBb}
+                          onChange={(e) => {
+                            if (isSimple) setChartMode("advanced");
+                            setShowBb(e.target.checked);
+                          }}
+                        />
+                        <span>Bollinger Bands</span>
+                      </label>
+                      <label className="tv-ind-item">
+                        <input
+                          type="checkbox"
+                          checked={showVwap}
+                          onChange={(e) => {
+                            if (isSimple) setChartMode("advanced");
+                            setShowVwap(e.target.checked);
+                          }}
+                        />
+                        <span>VWAP (20-bar)</span>
+                      </label>
+                      <label className="tv-ind-item">
+                        <input
+                          type="checkbox"
+                          checked={showAvwap}
+                          onChange={(e) => {
+                            if (isSimple) setChartMode("advanced");
+                            setShowAvwap(e.target.checked);
+                          }}
+                        />
+                        <span>Anchored VWAP</span>
+                      </label>
+                      <label className="tv-ind-item">
+                        <input
+                          type="checkbox"
+                          checked={showEmaExtra}
+                          onChange={(e) => {
+                            if (isSimple) setChartMode("advanced");
+                            setShowEmaExtra(e.target.checked);
+                          }}
+                        />
+                        <span>EMA (9 / 100)</span>
+                      </label>
+                      <label className="tv-ind-item">
+                        <input
+                          type="checkbox"
+                          checked={showPdhPdl}
+                          onChange={(e) => {
+                            if (isSimple) setChartMode("advanced");
+                            setShowPdhPdl(e.target.checked);
+                          }}
+                        />
+                        <span>Prev Day H/L</span>
+                      </label>
+                      <label className="tv-ind-item">
+                        <input
+                          type="checkbox"
+                          checked={showStructure}
+                          onChange={(e) => {
+                            if (isSimple) setChartMode("advanced");
+                            setShowStructure(e.target.checked);
+                          }}
+                        />
+                        <span>Structure (BOS)</span>
+                      </label>
+                      <label className="tv-ind-item">
+                        <input
+                          type="checkbox"
+                          checked={showSDZones}
+                          onChange={(e) => setShowSDZones(e.target.checked)}
+                        />
+                        <span>Supply &amp; Support Zones</span>
+                      </label>
+                      <label className="tv-ind-item">
+                        <input
+                          type="checkbox"
+                          checked={showVolProfile}
+                          onChange={(e) => {
+                            if (isSimple) setChartMode("advanced");
+                            setShowVolProfile(e.target.checked);
+                          }}
+                        />
+                        <span>Volume Profile</span>
+                      </label>
+                      <label className="tv-ind-item">
+                        <input
+                          type="checkbox"
+                          checked={autoPrefs.fib}
+                          onChange={(e) => {
+                            if (isSimple) setChartMode("advanced");
+                            setAutoKey("fib", e.target.checked);
+                          }}
+                        />
+                        <span>Auto Fibonacci</span>
+                      </label>
+                      <label className="tv-ind-item">
+                        <input
+                          type="checkbox"
+                          checked={showLevels}
+                          onChange={(e) => {
+                            if (isSimple) setChartMode("advanced");
+                            setShowLevels(e.target.checked);
+                          }}
+                        />
+                        <span>S/R &amp; Stop Lines</span>
+                      </label>
+                      <label className="tv-ind-item">
+                        <input
+                          type="checkbox"
+                          checked={showSetupBox}
+                          onChange={(e) => toggleSetupBox(e.target.checked)}
+                        />
+                        <span>Setup &amp; Target Box</span>
+                      </label>
+                    </div>
+                  </div>
+                  <div className="tv-ind-section">
+                    <div className="tv-ind-title">Lower Panel</div>
+                    <div className="tv-ind-grid">
+                      {LOWER_OPTIONS.map((opt) => (
+                        <button
+                          key={opt.key}
+                          type="button"
+                          className="tv-ind-radio"
+                          aria-pressed={lowerMode === opt.key}
+                          onClick={() => {
+                            setLowerMode(opt.key);
+                            setOverrideLowerMode(null);
+                            setIndMenuOpen(false);
+                          }}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
                   </div>
                 </div>
               </div>
             )}
           </div>
 
-          <span className="tv-sep" aria-hidden="true" />
+          {/* Drawings Rail Toggle */}
+          <button
+            type="button"
+            className="tv-ind-btn"
+            aria-pressed={!isSimple && showDrawRail}
+            onClick={() => {
+              if (isSimple) {
+                setChartMode("advanced");
+                setShowDrawRail(true);
+              } else {
+                setShowDrawRail((v) => !v);
+              }
+            }}
+            title="Show or hide drawing tools"
+          >
+            <PenTool size={12} aria-hidden="true" />
+            <span>Drawings</span>
+          </button>
 
-          <button
-            type="button"
-            className="tv-ind-btn"
-            aria-pressed={lowerMode === "rsi"}
-            onClick={() => setLowerMode((m) => (m === "rsi" ? "off" : "rsi"))}
-          >
-            RSI
-          </button>
-          <button
-            type="button"
-            className="tv-ind-btn"
-            aria-pressed={lowerMode === "macd"}
-            onClick={() => setLowerMode((m) => (m === "macd" ? "off" : "macd"))}
-          >
-            MACD
-          </button>
+          {/* Analysis Overlays Dropdown */}
+          <div ref={analysisMenuRef} style={{ position: "relative" }}>
+            <button
+              type="button"
+              className="tv-ind-btn"
+              aria-expanded={analysisMenuOpen}
+              aria-pressed={showAnalysisOverlays || Boolean(lockedEvidenceId || activeScenario)}
+              onClick={() => setAnalysisMenuOpen((v) => !v)}
+            >
+              {showAnalysisOverlays ? <Eye size={12} aria-hidden="true" /> : <EyeOff size={12} aria-hidden="true" />}
+              <span>Analysis</span>
+              <ChevronDown size={11} aria-hidden="true" />
+            </button>
+            {analysisMenuOpen && (
+              <div className="tv-tf-popover" role="menu" style={{ left: 0, right: "auto", minWidth: 220, padding: 10 }}>
+                <label className="tv-ind-item">
+                  <input
+                    type="checkbox"
+                    checked={showAnalysisOverlays}
+                    onChange={(e) => setShowAnalysisOverlays(e.target.checked)}
+                  />
+                  <span>Show S/R anchor labels</span>
+                </label>
+                <label className="tv-ind-item">
+                  <input
+                    type="checkbox"
+                    checked={showSetupBox}
+                    onChange={(e) => toggleSetupBox(e.target.checked)}
+                  />
+                  <span>Setup &amp; Target Box</span>
+                </label>
+                <label className="tv-ind-item">
+                  <input
+                    type="checkbox"
+                    checked={showSDZones}
+                    onChange={(e) => setShowSDZones(e.target.checked)}
+                  />
+                  <span>Supply &amp; Support zones</span>
+                </label>
+                <div className="tv-menu-sep" />
+                <button
+                  type="button"
+                  className="tv-ind-radio"
+                  disabled={!lockedEvidenceId && !activeScenario && !showSetupBox}
+                  onClick={() => {
+                    onDismissEvidence?.();
+                    setAnalysisMenuOpen(false);
+                  }}
+                >
+                  Clear active highlight
+                </button>
+              </div>
+            )}
+          </div>
         </div>
 
+        {/* RIGHT: Reset, Settings, Notes (Fullscreen), Fullscreen */}
         <div className="tv-toolbar-right">
-          <span className="tv-meta">
-            {stock.data_as_of} · {stock.data_freshness.includes("delayed") ? "Delayed" : "EOD"}
-            {stock.forecast ? ` · ${stock.forecast.selected_model}` : ""}
-          </span>
-          <button type="button" className="tv-icon-btn" title="Reset zoom" aria-label="Reset zoom" onClick={handleResetZoom}>
+          <button type="button" className="tv-icon-btn" title="Reset view" aria-label="Reset view" onClick={handleResetZoom}>
             <RotateCcw size={14} aria-hidden="true" />
           </button>
+
+          <div ref={settingsMenuRef} style={{ position: "relative" }}>
+            <button
+              type="button"
+              className="tv-icon-btn"
+              title="Chart settings"
+              aria-label="Chart settings"
+              aria-expanded={settingsMenuOpen}
+              onClick={() => setSettingsMenuOpen((v) => !v)}
+            >
+              <Settings2 size={14} aria-hidden="true" />
+            </button>
+            {settingsMenuOpen && (
+              <div className="tv-tf-popover" role="menu" style={{ right: 0, left: "auto", minWidth: 215, padding: 10 }}>
+                <div className="tv-ind-title" style={{ marginBottom: 6 }}>Chart Style</div>
+                <div className="tv-mode-switch" role="group" aria-label="Chart mode" style={{ width: "100%", marginBottom: 8 }}>
+                  <button type="button" style={{ flex: 1 }} aria-pressed={isSimple} onClick={() => setChartMode("simple")}>
+                    Clean
+                  </button>
+                  <button type="button" style={{ flex: 1 }} aria-pressed={!isSimple} onClick={() => setChartMode("advanced")}>
+                    Advanced
+                  </button>
+                </div>
+                <div className="tv-auto-note" style={{ marginTop: 4 }}>
+                  Data: {stock.data_as_of} · {stock.data_freshness.includes("delayed") ? "Delayed" : "EOD"}
+                  {stock.forecast ? ` · ${stock.forecast.selected_model}` : ""}
+                </div>
+              </div>
+            )}
+          </div>
+
+          {isFullscreen && fullscreenPanel && (
+            <button
+              type="button"
+              className="tv-icon-btn"
+              title={showFullscreenPanel ? "Hide analysis notes" : "Show analysis notes"}
+              aria-label={showFullscreenPanel ? "Hide analysis notes" : "Show analysis notes"}
+              aria-pressed={showFullscreenPanel}
+              onClick={() => setShowFullscreenPanel((v) => !v)}
+            >
+              <PanelRight size={14} aria-hidden="true" />
+            </button>
+          )}
+
           <button
             type="button"
             className="tv-icon-btn"
@@ -1619,8 +2375,45 @@ export function StockTerminalChart({
         </div>
       </div>
 
-      {/* Main Workspace Row: Left Vertical Drawing Rail + Chart Canvas + Synchronized SVG Overlay */}
+      {/* Active Locked Evidence / Scenario Context Bar (shown only when user locks an item) */}
+      {(lockedEvidence || activeScenario) && (
+        <div className="tv-evidence-bar" role="status" aria-live="polite">
+          <div className="tv-evidence-bar-text">
+            {lockedEvidence ? (
+              <>
+                <strong className="tabular">{lockedEvidence.orderLabel}</strong>
+                <span>{lockedEvidence.title}</span>
+                {lockedEvidence.chartReferences?.label && (
+                  <span className="muted"> — {lockedEvidence.chartReferences.label}</span>
+                )}
+              </>
+            ) : (
+              <>
+                <strong>Scenario preview</strong>
+                <span className="muted">
+                  {" "}
+                  — {activeScenario === "bullish" ? "Bullish conditional path (dashed)" : activeScenario === "bearish" ? "Bearish conditional path (dashed)" : "Neutral trading range"}
+                </span>
+              </>
+            )}
+          </div>
+          <div className="tv-evidence-bar-actions">
+            {lockedEvidence && onBackToExplanation && (
+              <button type="button" className="ia-action-link" onClick={() => onBackToExplanation(lockedEvidence.id)}>
+                <ArrowDown size={11} aria-hidden="true" />
+                Back to explanation
+              </button>
+            )}
+            <button type="button" className="btn btn-ghost btn-sm" onClick={() => onDismissEvidence?.()}>
+              Restore view (Esc)
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Main Workspace Row: Left Vertical Drawing Rail (Advanced only) + Chart Canvas + Synchronized SVG Overlay */}
       <div className="tv-workspace-row">
+        {!isSimple && showDrawRail && (
         <div className="tv-draw-rail" role="toolbar" aria-label="Chart drawing tools" aria-orientation="vertical">
           {DRAW_TOOLS.map((t) => (
             <button
@@ -1650,7 +2443,7 @@ export function StockTerminalChart({
               aria-expanded={autoMenuOpen}
               onClick={() => setAutoMenuOpen((v) => !v)}
             >
-              <Sparkles size={15} aria-hidden="true" />
+              <Layers size={15} aria-hidden="true" />
               {activeAutoCount > 0 && <span className="tv-draw-badge">{activeAutoCount}</span>}
             </button>
 
@@ -1666,7 +2459,7 @@ export function StockTerminalChart({
                   style={{ width: "100%", justifyContent: "center" }}
                   onClick={toggleAllAuto}
                 >
-                  <Sparkles size={12} aria-hidden="true" />
+                  <Layers size={12} aria-hidden="true" />
                   {allAutoOn ? "Turn All Off" : "Auto-Apply All"}
                 </button>
                 <div className="tv-ind-grid">
@@ -1749,6 +2542,7 @@ export function StockTerminalChart({
             <Trash2 size={15} aria-hidden="true" />
           </button>
         </div>
+        )}
 
         <div className="tv-stage">
           <div
@@ -1757,24 +2551,122 @@ export function StockTerminalChart({
             aria-label={`${stock.ticker} ${stock.timeframe} candlestick chart`}
           />
 
-          {/* Synchronized Clipped SVG Drawing Overlay over Pane 0 */}
+          {/* Synchronized Clipped SVG Overlay: Interactive Evidence + User Drawings */}
           <svg
             className="tv-draw-svg"
             width={plotBounds.width}
             height={plotBounds.height}
             style={{
-              pointerEvents: activeTool === "cursor" ? "none" : "auto",
-              cursor: activeTool === "cursor" ? "default" : "crosshair",
+              pointerEvents: !isSimple && activeTool !== "cursor" ? "auto" : "none",
+              cursor: !isSimple && activeTool !== "cursor" ? "crosshair" : "default",
             }}
             onPointerDown={handleOverlayPointerDown}
             onPointerMove={handleOverlayPointerMove}
           >
-            {autoDrawings.map((d) => renderDrawing(d, false, true))}
-            {drawings.map((d) => renderDrawing(d, false, false))}
-            {draftStart && activeTool !== "cursor" && renderDrawing({ id: "__draft__", type: activeTool, p1: draftStart, p2: draftCursor ?? draftStart }, true, false)}
+            {/* TradingView-style Setup & Target Box + Structural Supply/Support Zones */}
+            {(showSetupBox || showSDZones || activeScenario === "bullish" || activeScenario === "bearish") && (
+              <SetupBoxLayer
+                chart={chartRef.current}
+                candleSeries={candleRef.current}
+                width={plotBounds.width}
+                height={plotBounds.height}
+                isDark={theme === "dark"}
+                dates={stock.ohlcv.dates}
+                ema50Last={stock.ohlcv.ema_50[stock.ohlcv.ema_50.length - 1] ?? null}
+                tradePlan={tradePlan}
+                structure={stock.structure}
+                canonicalLevels={canonicalLevels}
+                forecast={stock.forecast}
+                showBox={showSetupBox}
+                showZones={showSDZones}
+                activeScenario={activeScenario}
+                overlayTick={overlayTick}
+              />
+            )}
+
+            {/* Interactive Evidence & Scenario Overlay (Always active, zero-reinit!) */}
+            {(showAnalysisOverlays || hoveredEvidenceId || lockedEvidenceId || activeScenario) && (
+              <ChartEvidenceLayer
+                chart={chartRef.current}
+                candleSeries={candleRef.current}
+                width={plotBounds.width}
+                height={plotBounds.height}
+                isDark={theme === "dark"}
+                evidences={evidences}
+                hoveredId={hoveredEvidenceId}
+                lockedId={lockedEvidenceId}
+                activeScenario={activeScenario}
+                tradePlan={tradePlan}
+                showPassiveAnchors={showAnalysisOverlays}
+                hidePassiveAnchors={isBoxVisible}
+                highs={stock.ohlcv.high}
+                lows={stock.ohlcv.low}
+                onSelectEvidence={(id) => onAnnotationClick?.(id)}
+                overlayTick={overlayTick}
+              />
+            )}
+
+            {/* Transparent Volume Profile Bars (Right Edge) */}
+            {!isSimple && showVolProfile && stock.volume_profile && candleRef.current && stock.volume_profile.bins.map((bin, bi) => {
+              const yTop = candleRef.current!.priceToCoordinate(bin.price_high);
+              const yBot = candleRef.current!.priceToCoordinate(bin.price_low);
+              if (yTop === null || yBot === null) return null;
+              const barH = Math.max(1.5, Math.abs(yBot - yTop) - 1);
+              const barW = (bin.pct_of_max / 100) * Math.min(115, plotBounds.width * 0.16);
+              return (
+                <rect
+                  key={`vp-${bi}`}
+                  x={plotBounds.width - barW - 4}
+                  y={Math.min(yTop, yBot)}
+                  width={barW}
+                  height={barH}
+                  fill={bin.is_poc ? "rgba(240, 185, 11, 0.42)" : "rgba(56, 189, 248, 0.22)"}
+                />
+              );
+            })}
+
+            {/* Non-Repainting Market Structure Markers (BOS/CHoCH & HH/HL/LH/LL) */}
+            {showStructure && stock.structure && chartRef.current && candleRef.current && (() => {
+              const ts = chartRef.current!.timeScale();
+              const cs = candleRef.current!;
+              return (
+                <g key="mkt-struct">
+                  {stock.structure.swings.slice(-10).map((sw, si) => {
+                    const x = ts.logicalToCoordinate(sw.idx as Logical);
+                    const y = cs.priceToCoordinate(sw.price);
+                    if (x === null || y === null || x < 8 || x > plotBounds.width - 12) return null;
+                    const isH = sw.kind === "high";
+                    const col = sw.label === "HH" || sw.label === "HL" ? "#0ECB81" : "#F6465D";
+                    return (
+                      <text key={`sw-${si}`} x={x} y={isH ? y - 10 : y + 16} textAnchor="middle" fill={col} fontSize={9} fontWeight={700} className="mono">
+                        {sw.label}
+                      </text>
+                    );
+                  })}
+                  {stock.structure.bos_choch.slice(-4).map((ev, ei) => {
+                    const x = ts.logicalToCoordinate(ev.idx as Logical);
+                    const y = cs.priceToCoordinate(ev.level);
+                    if (x === null || y === null || x < 8 || x > plotBounds.width - 12) return null;
+                    const col = ev.direction === "bullish" ? "#0ECB81" : "#F6465D";
+                    return (
+                      <g key={`bc-${ei}`}>
+                        <line x1={Math.max(0, x - 34)} x2={x + 6} y1={y} y2={y} stroke={col} strokeWidth={1.1} strokeDasharray="3 2" />
+                        <text x={Math.max(12, x - 14)} y={y - 3} textAnchor="middle" fill={col} fontSize={8.5} fontWeight={700} className="mono">
+                          {ev.type}
+                        </text>
+                      </g>
+                    );
+                  })}
+                </g>
+              );
+            })()}
+
+            {!isSimple && autoDrawings.map((d) => renderDrawing(d, false, true))}
+            {!isSimple && drawings.map((d) => renderDrawing(d, false, false))}
+            {!isSimple && draftStart && activeTool !== "cursor" && renderDrawing({ id: "__draft__", type: activeTool, p1: draftStart, p2: draftCursor ?? draftStart }, true, false)}
           </svg>
 
-          {activeTool !== "cursor" && (
+          {!isSimple && activeTool !== "cursor" && (
             <div className="tv-draw-hint">
               {draftStart
                 ? `Click 2nd point to finish ${activeTool} · Esc to cancel`
@@ -1786,7 +2678,7 @@ export function StockTerminalChart({
 
           {/* Price Pane Live HUD */}
           <div className="tv-hud" aria-hidden="true">
-            {hoverForecast ? (
+            {!isSimple && hoverForecast ? (
               <>
                 <div className="tv-hud-row">
                   <span className="tv-hud-label">Forecast</span>
@@ -1829,28 +2721,36 @@ export function StockTerminalChart({
                   <span className={`tv-hud-val mono ${barCls}`}>{fmtPrice(cl)}</span>
                   <span className="tv-hud-label">CHANGE</span>
                   <span className={`tv-hud-val mono ${barCls}`}>{fmtSignedPct(chgPct)}</span>
-                  <span className="tv-hud-label">Range</span>
-                  <span className={`tv-hud-val mono ${barCls}`}>{rangePct !== null ? `${rangePct.toFixed(2)}%` : "—"}</span>
+                  {!isSimple && (
+                    <>
+                      <span className="tv-hud-label">Range</span>
+                      <span className={`tv-hud-val mono ${barCls}`}>{rangePct !== null ? `${rangePct.toFixed(2)}%` : "—"}</span>
+                    </>
+                  )}
                 </div>
-                {showEma && (
+                {(isSimple || showEma) && (
                   <div className="tv-hud-row">
                     <span className="tv-hud-label">EMA(20)</span>
                     <span className="tv-hud-val mono" style={{ color: EMA_COLORS.ema_20 }}>{fmtPrice(o.ema_20[idx])}</span>
                     <span className="tv-hud-label">EMA(50)</span>
                     <span className="tv-hud-val mono" style={{ color: EMA_COLORS.ema_50 }}>{fmtPrice(o.ema_50[idx])}</span>
-                    <span className="tv-hud-label">EMA(200)</span>
-                    <span className="tv-hud-val mono" style={{ color: EMA_COLORS.ema_200 }}>{fmtPrice(o.ema_200[idx])}</span>
-                    {o.rsi_14[idx] !== null && (
+                    {!isSimple && (
                       <>
-                        <span className="tv-hud-label" style={{ marginLeft: 4 }}>RSI(14)</span>
-                        <span className="tv-hud-val mono" style={{ color: theme === "dark" ? "#C084FC" : "#7C3AED" }}>
-                          {o.rsi_14[idx]!.toFixed(1)}
-                        </span>
+                        <span className="tv-hud-label">EMA(200)</span>
+                        <span className="tv-hud-val mono" style={{ color: EMA_COLORS.ema_200 }}>{fmtPrice(o.ema_200[idx])}</span>
+                        {o.rsi_14[idx] !== null && (
+                          <>
+                            <span className="tv-hud-label" style={{ marginLeft: 4 }}>RSI(14)</span>
+                            <span className="tv-hud-val mono" style={{ color: theme === "dark" ? "#C084FC" : "#7C3AED" }}>
+                              {o.rsi_14[idx]!.toFixed(1)}
+                            </span>
+                          </>
+                        )}
                       </>
                     )}
                   </div>
                 )}
-                {(showSma || showBb || showVwap) && (
+                {!isSimple && (showSma || showBb || showVwap) && (
                   <div className="tv-hud-row">
                     {showSma && (
                       <>
@@ -1886,20 +2786,24 @@ export function StockTerminalChart({
           <div className="tv-pane-hud" style={{ top: paneTops.volTop }} aria-hidden="true">
             <span className="tv-hud-label">Vol</span>
             <span className={`tv-hud-val mono ${barCls}`}>{fmtCompact(o.volume[idx])}</span>
-            <span className="tv-hud-label">AvgVol(20)</span>
-            <span className="tv-hud-val mono" style={{ color: "#06B6D4" }}>{fmtCompact(o.avg_vol_20[idx])}</span>
-            {o.rvol_20[idx] !== null && (
+            {!isSimple && (
               <>
-                <span className="tv-hud-label">RVOL</span>
-                <span className="tv-hud-val mono">{o.rvol_20[idx]!.toFixed(2)}x</span>
+                <span className="tv-hud-label">AvgVol(20)</span>
+                <span className="tv-hud-val mono" style={{ color: "#06B6D4" }}>{fmtCompact(o.avg_vol_20[idx])}</span>
+                {o.rvol_20[idx] !== null && (
+                  <>
+                    <span className="tv-hud-label">RVOL</span>
+                    <span className="tv-hud-val mono">{o.rvol_20[idx]!.toFixed(2)}x</span>
+                  </>
+                )}
               </>
             )}
           </div>
 
           {/* Optional Lower Pane Live HUD */}
-          {lowerMode !== "off" && (
+          {effLowerMode !== "off" && (
             <div className="tv-pane-hud" style={{ top: paneTops.momTop }} aria-hidden="true">
-              {lowerMode === "rsi" && (
+              {effLowerMode === "rsi" && (
                 <>
                   <span className="tv-hud-label">RSI(14)</span>
                   <span className="tv-hud-val mono" style={{ color: theme === "dark" ? "#C084FC" : "#7C3AED" }}>
@@ -1907,7 +2811,7 @@ export function StockTerminalChart({
                   </span>
                 </>
               )}
-              {lowerMode === "macd" && (
+              {effLowerMode === "macd" && (
                 <>
                   <span className="tv-hud-label">MACD(12,26,9)</span>
                   <span className="tv-hud-val mono" style={{ color: "#0EA5E9" }}>{fmtPrice(o.macd[idx])}</span>
@@ -1919,14 +2823,14 @@ export function StockTerminalChart({
                   </span>
                 </>
               )}
-              {lowerMode === "stoch_rsi" && (
+              {effLowerMode === "stoch_rsi" && (
                 <>
                   <span className="tv-hud-label">Stoch RSI</span>
                   <span className="tv-hud-val mono" style={{ color: "#3B82F6" }}>%K {fmtPrice(o.stoch_rsi_k?.[idx])}</span>
                   <span className="tv-hud-val mono" style={{ color: "#F97316" }}>%D {fmtPrice(o.stoch_rsi_d?.[idx])}</span>
                 </>
               )}
-              {lowerMode === "adx" && (
+              {effLowerMode === "adx" && (
                 <>
                   <span className="tv-hud-label">ADX(14)</span>
                   <span className="tv-hud-val mono" style={{ color: "#F0B90B" }}>{fmtPrice(o.adx_14?.[idx])}</span>
@@ -1934,13 +2838,13 @@ export function StockTerminalChart({
                   <span className="tv-hud-val mono tv-hud-down">-DI {fmtPrice(o.minus_di_14?.[idx])}</span>
                 </>
               )}
-              {lowerMode === "atr" && (
+              {effLowerMode === "atr" && (
                 <>
                   <span className="tv-hud-label">ATR(14)</span>
                   <span className="tv-hud-val mono" style={{ color: "#FB923C" }}>{fmtPrice(o.atr_14?.[idx])}</span>
                 </>
               )}
-              {lowerMode === "obv" && (
+              {effLowerMode === "obv" && (
                 <>
                   <span className="tv-hud-label">OBV</span>
                   <span className="tv-hud-val mono" style={{ color: "#38BDF8" }}>{fmtCompact(o.obv?.[idx])}</span>
@@ -1949,6 +2853,12 @@ export function StockTerminalChart({
             </div>
           )}
         </div>
+
+        {isFullscreen && showFullscreenPanel && fullscreenPanel && (
+          <aside className="tv-fs-drawer" aria-label="Analysis notes">
+            {fullscreenPanel}
+          </aside>
+        )}
       </div>
     </div>
   );

@@ -12,7 +12,10 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from .ai_screener import AI_SCREENER_TEMPLATES, run_ai_screener
+from .copilot import handle_copilot_message
+from .gemini_store import gemini_store
 from .jobs import job_manager
+from .trade_planner import build_v2_research_report, calculate_position_size
 from .services import (
     PROJECT_ROOT,
     REPORTS_DIR,
@@ -74,6 +77,67 @@ class ScanRequest(BaseModel):
 class AiScreenerRequest(BaseModel):
     prompt: str
     refresh: bool = False
+
+
+class CopilotChatRequest(BaseModel):
+    ticker: str
+    timeframe: str = "1D"
+    message: str
+    risk_budget: float = 100.0
+    account_size: float = 10000.0
+
+
+class PositionSizeRequest(BaseModel):
+    entry_price: float
+    stop_price: float
+    risk_budget_usd: float = 100.0
+    account_size_usd: float = 10000.0
+
+
+class CreateAlertRequest(BaseModel):
+    ticker: str
+    condition: str = "cross_above"
+    target_price: float
+    note: str = ""
+    timeframe: str = "1D"
+    confirmation_type: str = "price_cross"
+    min_rvol: float | None = None
+
+
+class GeminiResearchSubmitRequest(BaseModel):
+    report_type: str
+    ticker: str | None = None
+    company_name: str = ""
+    sector: str = ""
+    horizon: str = "swing"
+    market_data_as_of: str
+    reference_price: float | None = None
+    market_direction: str
+    final_conclusion: str
+    summary: str
+    technical_outlook: str = ""
+    fundamental_outlook: str = ""
+    news_catalysts: str = ""
+    main_opportunity: str = ""
+    biggest_risk: str = ""
+    what_would_change: str = ""
+    supporting_evidence: list[str] = []
+    opposing_evidence: list[str] = []
+    key_support: float | None = None
+    key_resistance: float | None = None
+    target_price: float | None = None
+    invalidation_price: float | None = None
+    next_confirmation: str = ""
+    main_risks: list[str] = []
+    data_sources: list[Any]
+    research_origin: str
+    strategy_version: str = "v1.0.0"
+    model_name: str = "gemini-antigravity"
+    market_regime: str = "Unknown"
+    quant_direction_at_time: str | None = None
+    quant_conclusion_at_time: str | None = None
+    quant_reason: str = ""
+    disagreement_reason: str = ""
 
 
 class SaveStockRequest(BaseModel):
@@ -253,6 +317,73 @@ def api_automations() -> dict[str, Any]:
     return get_automations_status()
 
 
+@app.get("/api/gemini-research")
+def api_gemini_research(
+    report_type: str | None = Query(None),
+    ticker: str | None = Query(None),
+    origin: str | None = Query(None),
+    direction: str | None = Query(None),
+    limit: int = Query(100),
+) -> dict[str, Any]:
+    rows = gemini_store.list_gemini_research(
+        report_type=report_type,
+        ticker=ticker,
+        origin=origin,
+        direction=direction,
+        limit=limit,
+    )
+    return {
+        "reports": rows,
+        "counts_by_type": gemini_store.counts_by_type(),
+        "performance": gemini_store.get_performance_summary(),
+    }
+
+
+@app.get("/api/gemini-research/performance")
+def api_gemini_research_performance() -> dict[str, Any]:
+    return gemini_store.get_performance_summary()
+
+
+@app.get("/api/gemini-research/latest/{ticker}")
+def api_gemini_research_latest(ticker: str, horizon: str = Query("swing")) -> dict[str, Any]:
+    try:
+        tkr = validate_ticker(ticker)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    q_dir: str | None = None
+    q_conc: str | None = None
+    q_reason = ""
+    try:
+        rep = build_v2_research_report(tkr, horizon=horizon)
+        tkr = rep.get("ticker", tkr)
+        fc = rep.get("final_conclusion") or {}
+        q_dir = fc.get("market_direction")
+        q_conc = fc.get("label")
+        q_reason = fc.get("explanation", "")
+    except Exception:
+        pass
+    return gemini_store.get_latest_gemini_for_ticker(
+        tkr,
+        current_quant_direction=q_dir,
+        current_quant_conclusion=q_conc,
+        current_quant_reason=q_reason,
+    )
+
+
+@app.post("/api/gemini-research")
+def api_gemini_research_submit(payload: GeminiResearchSubmitRequest) -> dict[str, Any]:
+    try:
+        return gemini_store.submit_gemini_research(payload.model_dump())
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+
+@app.post("/api/gemini-research/evaluate")
+def api_gemini_research_evaluate() -> dict[str, Any]:
+    ev = gemini_store.evaluate_gemini_research()
+    return {"evaluation": ev, "performance": gemini_store.get_performance_summary()}
+
+
 @app.get("/api/screener/templates")
 def api_screener_templates() -> list[dict[str, str]]:
     return AI_SCREENER_TEMPLATES
@@ -261,6 +392,86 @@ def api_screener_templates() -> list[dict[str, str]]:
 @app.post("/api/screener/ai")
 def api_screener_ai(payload: AiScreenerRequest) -> dict[str, Any]:
     return run_ai_screener(payload.prompt, refresh=payload.refresh)
+
+
+@app.get("/api/stock/{ticker}/analysis-v2")
+def api_stock_analysis_v2(
+    ticker: str,
+    timeframe: str | None = Query(None),
+    horizon: str = Query("swing"),
+    risk_budget: float = Query(100.0),
+    account_size: float = Query(10000.0),
+) -> dict[str, Any]:
+    try:
+        return build_v2_research_report(
+            ticker,
+            timeframe=timeframe,
+            horizon=horizon,
+            risk_budget_usd=risk_budget,
+            account_size_usd=account_size,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except DataUnavailableError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@app.post("/api/copilot/chat")
+def api_copilot_chat(payload: CopilotChatRequest) -> dict[str, Any]:
+    try:
+        return handle_copilot_message(
+            ticker=payload.ticker,
+            timeframe=payload.timeframe,
+            message=payload.message,
+            risk_budget=payload.risk_budget,
+            account_size=payload.account_size,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@app.post("/api/position-size")
+def api_position_size(payload: PositionSizeRequest) -> dict[str, Any]:
+    return calculate_position_size(
+        entry_price=payload.entry_price,
+        stop_price=payload.stop_price,
+        risk_budget_usd=payload.risk_budget_usd,
+        account_size_usd=payload.account_size_usd,
+    )
+
+
+@app.get("/api/alerts")
+def api_list_alerts(ticker: str | None = Query(None)) -> list[dict[str, Any]]:
+    return user_store.list_alerts(ticker=ticker)
+
+
+@app.post("/api/alerts")
+def api_create_alert(payload: CreateAlertRequest) -> dict[str, Any]:
+    try:
+        tkr = validate_ticker(payload.ticker)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    return user_store.create_alert(
+        ticker=tkr,
+        condition=payload.condition,
+        target_price=payload.target_price,
+        note=payload.note,
+        timeframe=payload.timeframe,
+        confirmation_type=payload.confirmation_type,
+        min_rvol=payload.min_rvol,
+    )
+
+
+@app.delete("/api/alerts/{alert_id}")
+def api_delete_alert(alert_id: str) -> dict[str, Any]:
+    deleted = user_store.delete_alert(alert_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail="Alert not found")
+    return {"deleted": True, "alert_id": alert_id}
 
 
 @app.post("/api/jobs/evaluate")

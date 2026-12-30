@@ -1,6 +1,312 @@
 export type ThemePref = "light" | "dark" | "system";
 export type ResolvedTheme = "light" | "dark";
-export type NavPage = "home" | "screener" | "analyze" | "saved" | "track";
+export type NavPage = "home" | "screener" | "analyze" | "ai-research" | "automations" | "saved" | "alerts" | "track";
+
+export interface MarketSessionInfo {
+  session: string;
+  tone: "positive" | "warning" | "neutral";
+  et_time: string;
+  local_time: string;
+  timezone: string;
+}
+
+export interface StructureZone {
+  kind: "supply" | "demand";
+  start_date: string;
+  bottom: number;
+  top: number;
+  strength: number;
+  status: string;
+}
+
+export interface StructurePayload {
+  structure_regime: string;
+  swings: { idx: number; date: string; kind: "high" | "low"; label: string; price: number }[];
+  bos_choch: { idx: number; date: string; type: "BOS" | "CHoCH"; direction: "bullish" | "bearish"; level: number }[];
+  supply_zones: StructureZone[];
+  demand_zones: StructureZone[];
+  consolidation_zone: { start_date: string; end_date: string; top: number; bottom: number; range_pct: number } | null;
+  volume_spikes: { date: string; rvol: number; price: number; direction: "up" | "down" }[];
+  immediate_resistance: number | null;
+  major_resistance: number | null;
+  immediate_support: number | null;
+  major_support: number | null;
+  pdh: number | null;
+  pdl: number | null;
+}
+
+export interface VolumeProfileBin {
+  price_low: number;
+  price_high: number;
+  price_mid: number;
+  volume: number;
+  pct_of_max: number;
+  is_poc: boolean;
+}
+
+export interface PositionSizing {
+  entry_price: number;
+  stop_price: number;
+  risk_per_share: number;
+  stop_distance_pct?: number;
+  risk_budget_usd: number;
+  account_size_usd: number;
+  shares: number;
+  position_value_usd: number;
+  account_allocation_pct: number;
+  max_planned_loss_usd: number;
+  capped_by_account: boolean;
+  direction: string;
+}
+
+export interface TradePlan {
+  ticker: string;
+  has_valid_setup: boolean;
+  setup_name: string;
+  direction: string;
+  status_label: string;
+  status_tone: string;
+  ai_action: string;
+  current_price: number;
+  entry_zone: { low: number; high: number; mid: number };
+  entry_confirmation: string;
+  stop_loss: number;
+  take_profit_1: number;
+  take_profit_2: number;
+  take_profit_3: number | null;
+  rr_ratios: { tp1: number; tp2: number; tp3: number };
+  invalidation: string;
+  holding_period: string;
+  position_sizing: PositionSizing;
+  supporting_evidence: string[];
+  opposing_evidence: string[];
+  chart_zones: {
+    entry: { low: number; high: number };
+    risk: { low: number; high: number };
+    reward: { low: number; high: number };
+  };
+  conditional_plan?: ConditionalPlan;
+  scenarios: Record<
+    "bullish" | "bearish" | "neutral",
+    {
+      title: string;
+      confirmation_level?: string;
+      expected_direction?: string;
+      next_resistance?: string;
+      trading_range?: string;
+      reason_to_wait?: string;
+      confirmation_required?: string;
+      breakdown_level?: string;
+      next_support?: string;
+      what_must_happen: string;
+      confirmation: string;
+      invalidation: string;
+      key_levels: string[];
+      action_to_monitor: string;
+    }
+  >;
+}
+
+export type InvestmentHorizon = "day" | "swing" | "investing";
+
+export interface PriceLevelRow {
+  id: string;
+  label: string;
+  kind: "resistance" | "current" | "support";
+  price: number;
+  distance_pct: number | null;
+}
+
+export interface PriceLevelsPayload {
+  current_price: number | null;
+  second_resistance: number | null;
+  major_resistance: number | null;
+  immediate_resistance: number | null;
+  immediate_support: number | null;
+  major_support: number | null;
+  second_support: number | null;
+  near_resistance: boolean;
+  near_support: boolean;
+  price_position_state: string;
+  ladder: PriceLevelRow[];
+  note: string;
+}
+
+export interface EvidenceRow {
+  factor: string;
+  status: "Positive" | "Negative" | "Neutral" | "Missing data";
+  explanation: string;
+  tooltip: string;
+}
+
+export interface ConditionalPlan {
+  is_hypothetical: boolean;
+  bullish: {
+    trigger_condition: string;
+    required_close: string;
+    required_rvol: string;
+    potential_entry_zone: string;
+    invalidation_level: string;
+    potential_target: string;
+    estimated_rr: string;
+  };
+  bearish: {
+    breakdown_condition: string;
+    confirmation_requirement: string;
+    next_support: string;
+    invalidation_condition: string;
+  };
+  neutral: {
+    current_range: string;
+    reason_for_waiting: string;
+  };
+}
+
+export interface BottomSummary {
+  final_verdict: string;
+  tone: string;
+  main_reason: string;
+  biggest_risk: string;
+  next_trigger: string;
+  what_would_change: string;
+}
+
+export interface SmartAlertPreset {
+  id: string;
+  label: string;
+  condition: string;
+  target_price: number;
+  timeframe: string;
+  confirmation_type: string;
+  min_rvol: number | null;
+  note: string;
+}
+
+export interface HistoricalSimilarSetups {
+  sample_count: number;
+  success_rate_pct: number | null;
+  avg_return_pct: number | null;
+  max_drawdown_pct: number | null;
+  horizon_bars: number;
+  criteria: string;
+  note: string;
+}
+
+export interface FinalConclusion {
+  label:
+    | "STRONG BULLISH SETUP"
+    | "BULLISH SETUP"
+    | "WAIT FOR CONFIRMATION"
+    | "NO VALID SETUP"
+    | "BEARISH SETUP"
+    | "STRONG BEARISH SETUP"
+    | "INSUFFICIENT DATA";
+  tone: "positive" | "negative" | "warning" | "neutral";
+  market_direction: "Bullish" | "Neutral" | "Bearish";
+  setup_quality: number;
+  current_decision: "Confirmed setup" | "Wait" | "No valid setup";
+  active_scenario: "bullish" | "neutral" | "bearish";
+  next_trigger: string;
+  explanation: string;
+  price_position_state?: string;
+  setup_quality_label?: string;
+  short_term_outlook?: string;
+  medium_term_outlook?: string;
+  long_term_outlook?: string;
+  upside_pct?: number | null;
+  downside_pct?: number | null;
+  horizon?: InvestmentHorizon;
+  holding_period?: string;
+  evidence_table?: EvidenceRow[];
+  why: {
+    bullish_evidence: string[];
+    bearish_evidence: string[];
+    missing_confirmation: string[];
+    what_would_change: string[];
+  };
+}
+
+export interface FibonacciSummary {
+  swing_high: number;
+  swing_low: number;
+  direction: string;
+  levels: { ratio: number; label: string; price: number }[];
+}
+
+export interface StockV2Analysis {
+  ticker: string;
+  resolved_from?: string | null;
+  company_name: string;
+  sector: string;
+  timeframe: string;
+  horizon?: InvestmentHorizon;
+  horizon_label?: string;
+  horizon_timeframes?: string[];
+  current_price: number;
+  chg_1d_pct: number;
+  data_as_of: string;
+  data_freshness: string;
+  limitations: string[];
+  market_session: MarketSessionInfo;
+  lead_table: { field: string; result: string; tone: string }[];
+  final_conclusion: FinalConclusion;
+  bottom_summary?: BottomSummary;
+  price_levels?: PriceLevelsPayload;
+  smart_alert_presets?: SmartAlertPreset[];
+  historical_similar_setups?: HistoricalSimilarSetups;
+  fibonacci_levels: FibonacciSummary | null;
+  setup_scoring: {
+    total_score: number;
+    max_score: number;
+    components: { name: string; points: number; max_points: number; reason: string }[];
+    directional_bias: string;
+    setup_status: string;
+    setup_status_tone: string;
+    data_quality: string;
+    disclaimer: string;
+  };
+  trade_plan: TradePlan;
+  mtf_alignment: Record<string, any> | null;
+  structure: StructurePayload;
+  modules: Record<string, any>;
+  conflicting_evidence: string[];
+  missing_data: string[];
+}
+
+export interface CopilotChartAction {
+  type: "draw_level" | "enable_auto" | "toggle_trade_plan";
+  price?: number;
+  label?: string;
+  color?: string;
+  key?: string;
+  value?: boolean;
+}
+
+export interface CopilotResponse {
+  ticker: string;
+  timeframe: string;
+  reply: string;
+  bullets: string[];
+  tools_called: string[];
+  chart_actions: CopilotChartAction[];
+  created_alert: PriceAlert | null;
+  backtest_summary: Record<string, any> | null;
+  position_sizing: PositionSizing | null;
+}
+
+export interface PriceAlert {
+  alert_id: string;
+  ticker: string;
+  condition: string;
+  target_price: number;
+  note: string;
+  timeframe?: string;
+  confirmation_type?: string;
+  min_rvol?: number | null;
+  status: string;
+  triggered_at: string | null;
+  created_at: string;
+}
 
 export interface ScreenerTemplate {
   id: string;
@@ -137,6 +443,9 @@ export interface StockPayload {
   data_source: string;
   data_freshness: string;
   limitations: string[];
+  market_session?: MarketSessionInfo;
+  structure?: StructurePayload;
+  volume_profile?: { bins: VolumeProfileBin[]; poc_price: number | null };
   ohlcv: {
     dates: string[];
     timestamps?: number[];
@@ -148,9 +457,12 @@ export interface StockPayload {
     avg_vol_20: (number | null)[];
     rvol_20: (number | null)[];
     volume_spike: boolean[];
+    ema_9?: (number | null)[];
     ema_20: (number | null)[];
     ema_50: (number | null)[];
+    ema_100?: (number | null)[];
     ema_200: (number | null)[];
+    anchored_vwap?: (number | null)[];
     sma_20: (number | null)[];
     sma_50: (number | null)[];
     sma_200: (number | null)[];
@@ -224,4 +536,181 @@ export interface PredictionDetailPayload {
   price_points: any[];
   neutral_indicators: any[];
   actual_outcomes: any[];
+}
+
+export type GeminiReportType =
+  | "morning_briefing"
+  | "stock_research"
+  | "post_market_review"
+  | "weekly_outlook"
+  | "monthly_evaluation";
+
+export interface GeminiResearchSource {
+  name: string;
+  url: string;
+  published: string;
+  detail: string;
+}
+
+export interface GeminiResearchEvalRow {
+  id: number;
+  research_id: string;
+  ticker: string;
+  horizon_days: number;
+  expiration_date: string;
+  status: "pending" | "evaluated" | "invalidated" | "data_unavailable";
+  reference_price: number | null;
+  actual_price: number | null;
+  return_pct: number | null;
+  direction_correct: number | null;
+  target_hit: number | null;
+  invalidated: number | null;
+  max_adverse_excursion_pct: number | null;
+  benchmark_spy_return_pct: number | null;
+  market_regime: string | null;
+  evaluated_at_utc: string | null;
+}
+
+export interface GeminiResearchReport {
+  id: number;
+  research_id: string;
+  report_type: GeminiReportType;
+  ticker: string | null;
+  company_name: string;
+  sector: string;
+  horizon: string;
+  generated_at_utc: string;
+  market_data_as_of: string;
+  reference_price: number | null;
+  market_direction: "Bullish" | "Neutral" | "Bearish";
+  final_conclusion: string;
+  summary: string;
+  technical_outlook: string;
+  fundamental_outlook: string;
+  news_catalysts: string;
+  main_opportunity: string;
+  biggest_risk: string;
+  what_would_change: string;
+  supporting_evidence: string[];
+  opposing_evidence: string[];
+  key_support: number | null;
+  key_resistance: number | null;
+  target_price: number | null;
+  invalidation_price: number | null;
+  next_confirmation: string;
+  main_risks: string[];
+  data_sources: GeminiResearchSource[];
+  research_origin: "gemini_manual" | "gemini_scheduled_automation";
+  strategy_version: string;
+  model_name: string;
+  market_regime: string;
+  quant_direction_at_time: string | null;
+  quant_conclusion_at_time: string | null;
+  agreement_status: "Aligned" | "Mixed" | "Conflicting" | "N/A";
+  disagreement_reason: string;
+  content_hash: string;
+  evaluations?: GeminiResearchEvalRow[];
+}
+
+export interface GeminiLatestPayload {
+  has_research: boolean;
+  status_message: string;
+  ticker: string;
+  report: GeminiResearchReport | null;
+  comparison: {
+    quant_direction: string;
+    quant_conclusion: string;
+    gemini_direction: string;
+    gemini_conclusion: string;
+    agreement_status: "Aligned" | "Mixed" | "Conflicting" | "N/A";
+    disagreement_reason: string;
+  } | null;
+  evaluations: GeminiResearchEvalRow[];
+}
+
+export interface GeminiPerfBucket {
+  total: number;
+  pending: number;
+  evaluated: number;
+  data_unavailable: number;
+  directional_accuracy_pct: number | null;
+  directional_sample_n: number;
+  target_hit_rate_pct: number | null;
+  invalidation_rate_pct: number | null;
+  avg_return_pct: number | null;
+  avg_mae_pct: number | null;
+  spy_avg_return_pct: number | null;
+}
+
+export interface GeminiPerformancePayload {
+  total_gemini_reports: number;
+  gemini_overall: GeminiPerfBucket;
+  combined_aligned: GeminiPerfBucket;
+  by_horizon: Record<string, GeminiPerfBucket>;
+  by_regime: Record<string, GeminiPerfBucket>;
+  quantitative_engine: {
+    live_forward: { total?: number; pending?: number; evaluated: number; directional_accuracy_pct: number | null; avg_mape_pct: number | null };
+    historical_replay: { total?: number; pending?: number; evaluated: number; directional_accuracy_pct: number | null; avg_mape_pct: number | null };
+  };
+  recommendations: string[];
+}
+
+export type EvidenceSource = "quantitative" | "gemini" | "market_data";
+
+export type EvidenceCategory =
+  | "support"
+  | "resistance"
+  | "consolidation"
+  | "trend"
+  | "moving_average"
+  | "volume"
+  | "rsi"
+  | "macd"
+  | "candlestick"
+  | "breakout"
+  | "breakdown";
+
+export type EvidenceStatus = "observed" | "interpreted" | "conditional" | "unverified";
+
+export type ScenarioKey = "bullish" | "bearish" | "neutral";
+
+export type ResearchViewMode = "standard" | "research" | "fullscreen";
+
+export interface ChartEvidenceRef {
+  startIdx?: number;
+  endIdx?: number;
+  startTime?: number;
+  endTime?: number;
+  price?: number;
+  upperPrice?: number;
+  lowerPrice?: number;
+  objectivePrice?: number;
+  invalidationPrice?: number;
+  indicator?: "ema" | "sma" | "rsi" | "macd" | "volume";
+  candleIndices?: number[];
+  candleTimes?: number[];
+  swingPoints?: { idx: number; price: number; label: string; kind: "high" | "low" }[];
+  trendline?: { p1: { idx: number; price: number }; p2: { idx: number; price: number } };
+  label?: string;
+}
+
+export interface AnalysisEvidence {
+  id: string;
+  orderLabel: string;
+  title: string;
+  symbol: string;
+  timeframe: string;
+  asOf: string;
+  source: EvidenceSource;
+  category: EvidenceCategory;
+  observation: string;
+  evidence: string;
+  interpretation: string;
+  invalidation?: string;
+  calculation?: string;
+  actionLabel?: string;
+  status: EvidenceStatus;
+  chartAvailable: boolean;
+  chartReferences: ChartEvidenceRef;
+  sourceReferences?: { name: string; url?: string; detail?: string }[];
 }

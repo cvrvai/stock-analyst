@@ -1,7 +1,9 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, ArrowRight, Info, RefreshCw, Sparkles, Star } from "lucide-react";
+import { ArrowLeft, ArrowRight, Info, RefreshCw, Search, Star } from "lucide-react";
 import { api, fmtNum, fmtPct, fmtUsd } from "../api";
 import { SortableTable, type ColumnDef } from "../components/SortableTable";
+import { EmptyState } from "../components/ui/EmptyState";
+import { StatusIndicator } from "../components/ui/StatusIndicator";
 import type { AiScreenerResult, ScreenerColumn, ScreenerTemplate } from "../types";
 
 interface Props {
@@ -19,11 +21,11 @@ function fmtVolCompact(v: number | null | undefined): string {
   return v.toFixed(0);
 }
 
-function trendBadgeClass(val: string): string {
+function trendTone(val: string): "positive" | "negative" | "warning" | "neutral" {
   const low = (val || "").toLowerCase();
-  if (low.includes("bull")) return "badge-positive";
-  if (low.includes("bear")) return "badge-negative";
-  return "badge-warning";
+  if (low.includes("bull")) return "positive";
+  if (low.includes("bear")) return "negative";
+  return "warning";
 }
 
 export function ScreenerView({ savedTickers, onToggleSave, onSelectTicker, focusToken = 0 }: Props) {
@@ -36,16 +38,11 @@ export function ScreenerView({ savedTickers, onToggleSave, onSelectTicker, focus
   const inputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
-    api
-      .screenerTemplates()
-      .then((res) => setTemplates(res))
-      .catch(() => setTemplates([]));
+    api.screenerTemplates().then(setTemplates).catch(() => setTemplates([]));
   }, []);
 
   useEffect(() => {
-    if (focusToken > 0) {
-      inputRef.current?.focus();
-    }
+    if (focusToken > 0) inputRef.current?.focus();
   }, [focusToken]);
 
   async function runScan(rawPrompt: string, refresh = false) {
@@ -56,8 +53,7 @@ export function ScreenerView({ savedTickers, onToggleSave, onSelectTicker, focus
     setError(null);
     setShowExplain(false);
     try {
-      const res = await api.runAiScreener(clean, refresh);
-      setResult(res);
+      setResult(await api.runAiScreener(clean, refresh));
     } catch (e) {
       setError(String(e).replace(/^Error:\s*/i, ""));
     } finally {
@@ -65,7 +61,6 @@ export function ScreenerView({ savedTickers, onToggleSave, onSelectTicker, focus
     }
   }
 
-  // Live-filter popular pre-made templates as user types keywords
   const matchingTemplates = useMemo(() => {
     const q = prompt.trim().toLowerCase();
     if (!q) return templates;
@@ -76,10 +71,9 @@ export function ScreenerView({ savedTickers, onToggleSave, onSelectTicker, focus
         t.category.toLowerCase().includes(q) ||
         t.description.toLowerCase().includes(q)
     );
-    return hits.length > 0 ? hits : templates.slice(0, 5);
+    return hits.length > 0 ? hits : templates.slice(0, 6);
   }, [templates, prompt]);
 
-  // Convert dynamic backend column schema to SortableTable ColumnDefs
   const tableCols = useMemo<ColumnDef<Record<string, any>>[]>(() => {
     if (!result?.columns) return [];
     const cols: ColumnDef<Record<string, any>>[] = result.columns.map((c: ScreenerColumn) => {
@@ -89,19 +83,14 @@ export function ScreenerView({ savedTickers, onToggleSave, onSelectTicker, focus
           label: c.label,
           type: "text",
           render: (r) => (
-            <button
-              type="button"
-              className="btn-link mono"
-              onClick={() => onSelectTicker(r.ticker)}
-              title={`Open ${r.ticker} in Analyze chart`}
-            >
-              <strong>{r.ticker}</strong>
+            <button type="button" className="btn-link" onClick={() => onSelectTicker(r.ticker)}>
+              {r.ticker}
             </button>
           ),
         };
       }
       if (c.type === "usd") {
-        return { key: c.key, label: c.label, type: "number", align: "right", render: (r) => <span className="mono">{fmtUsd(r[c.key])}</span> };
+        return { key: c.key, label: c.label, type: "number", align: "right", render: (r) => fmtUsd(r[c.key]) };
       }
       if (c.type === "pct_signed") {
         return {
@@ -111,25 +100,15 @@ export function ScreenerView({ savedTickers, onToggleSave, onSelectTicker, focus
           align: "right",
           render: (r) => {
             const v = r[c.key];
-            return <span className={`mono ${v > 0 ? "pos" : v < 0 ? "neg" : ""}`}>{fmtPct(v, true)}</span>;
+            return <span className={v > 0 ? "pos" : v < 0 ? "neg" : ""}>{fmtPct(v, true)}</span>;
           },
         };
       }
-      if (c.type === "pct") {
-        return { key: c.key, label: c.label, type: "number", align: "right", render: (r) => <span className="mono">{fmtPct(r[c.key])}</span> };
-      }
-      if (c.type === "num1") {
-        return { key: c.key, label: c.label, type: "number", align: "right", render: (r) => <span className="mono">{fmtNum(r[c.key], 1)}</span> };
-      }
-      if (c.type === "num2") {
-        return { key: c.key, label: c.label, type: "number", align: "right", render: (r) => <span className="mono">{fmtNum(r[c.key], 2)}</span> };
-      }
-      if (c.type === "num3") {
-        return { key: c.key, label: c.label, type: "number", align: "right", render: (r) => <span className="mono">{fmtNum(r[c.key], 3)}</span> };
-      }
-      if (c.type === "vol") {
-        return { key: c.key, label: c.label, type: "number", align: "right", render: (r) => <span className="mono">{fmtVolCompact(r[c.key])}</span> };
-      }
+      if (c.type === "pct") return { key: c.key, label: c.label, type: "number", align: "right", render: (r) => fmtPct(r[c.key]) };
+      if (c.type === "num1") return { key: c.key, label: c.label, type: "number", align: "right", render: (r) => fmtNum(r[c.key], 1) };
+      if (c.type === "num2") return { key: c.key, label: c.label, type: "number", align: "right", render: (r) => fmtNum(r[c.key], 2) };
+      if (c.type === "num3") return { key: c.key, label: c.label, type: "number", align: "right", render: (r) => fmtNum(r[c.key], 3) };
+      if (c.type === "vol") return { key: c.key, label: c.label, type: "number", align: "right", render: (r) => fmtVolCompact(r[c.key]) };
       if (c.type === "badge") {
         return {
           key: c.key,
@@ -137,11 +116,11 @@ export function ScreenerView({ savedTickers, onToggleSave, onSelectTicker, focus
           type: "text",
           render: (r) => {
             const val = String(r[c.key] ?? "—");
-            return <span className={`badge ${trendBadgeClass(val)}`}>{val.replace(/_/g, " ")}</span>;
+            return <StatusIndicator tone={trendTone(val)} label={val.replace(/_/g, " ")} />;
           },
         };
       }
-      return { key: c.key, label: c.label, type: "text", render: (r) => <span>{r[c.key] ?? "—"}</span> };
+      return { key: c.key, label: c.label, type: "text", render: (r) => <span className="secondary">{r[c.key] ?? "—"}</span> };
     });
 
     cols.push({
@@ -149,6 +128,7 @@ export function ScreenerView({ savedTickers, onToggleSave, onSelectTicker, focus
       label: "",
       type: "text",
       sortable: false,
+      align: "right",
       render: (r) => {
         const isSaved = savedTickers.has(r.ticker);
         return (
@@ -159,7 +139,7 @@ export function ScreenerView({ savedTickers, onToggleSave, onSelectTicker, focus
             aria-label={isSaved ? `Remove ${r.ticker}` : `Save ${r.ticker}`}
             onClick={() => onToggleSave({ ticker: r.ticker, company_name: r.company_name, sector: r.sector })}
           >
-            <Star size={12} fill={isSaved ? "currentColor" : "none"} aria-hidden="true" />
+            <Star size={13} fill={isSaved ? "currentColor" : "none"} aria-hidden="true" />
           </button>
         );
       },
@@ -168,167 +148,114 @@ export function ScreenerView({ savedTickers, onToggleSave, onSelectTicker, focus
   }, [result?.columns, savedTickers, onSelectTicker, onToggleSave]);
 
   return (
-    <>
+    <div className="page-stack">
       <div className="page-head">
-        <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
-          <h1 className="page-title" style={{ display: "inline-flex", alignItems: "center", gap: 8 }}>
-            <Sparkles size={20} style={{ color: "var(--accent)" }} aria-hidden="true" />
-            AI Screener
-          </h1>
-          <kbd className="kbd-hint">Shift + A</kbd>
-          {result?.as_of && (
-            <span className="card-sub">
-              {result.universe_scanned} US stocks · as of {result.as_of}
-            </span>
-          )}
+        <div>
+          <h1 className="page-title">AI Screener</h1>
+          <p className="page-desc">
+            Describe a setup in plain English. Shortcut <kbd className="kbd-hint">Shift + A</kbd>
+            {result?.as_of ? ` · ${result.universe_scanned} US stocks as of ${result.as_of}` : ""}
+          </p>
         </div>
         {result?.mapped && (
           <div className="toolbar">
-            <button
-              type="button"
-              className="btn btn-sm"
-              aria-pressed={showExplain}
-              onClick={() => setShowExplain((v) => !v)}
-            >
+            <button type="button" className="btn btn-sm" aria-pressed={showExplain} onClick={() => setShowExplain((v) => !v)}>
               {showExplain ? <ArrowLeft size={13} aria-hidden="true" /> : <Info size={13} aria-hidden="true" />}
-              {showExplain ? "Back to Results" : "Explanation"}
+              {showExplain ? "Results" : "Explanation"}
             </button>
-            <button
-              type="button"
-              className="btn btn-sm"
-              disabled={loading}
-              onClick={() => runScan(result.prompt, true)}
-            >
-              <RefreshCw size={13} aria-hidden="true" /> Refresh Data
+            <button type="button" className="btn btn-sm" disabled={loading} onClick={() => runScan(result.prompt, true)}>
+              <RefreshCw size={13} aria-hidden="true" /> Refresh
             </button>
           </div>
         )}
       </div>
 
-      {/* TradingView-style Prompt Box */}
-      <section className="card ai-screener-box">
+      <section className="ws-section">
         <form
           onSubmit={(e) => {
             e.preventDefault();
             runScan(prompt, false);
           }}
-          className="ai-prompt-bar"
+          className="screener-input-bar"
         >
-          <Sparkles size={16} style={{ color: "var(--accent)", flexShrink: 0 }} aria-hidden="true" />
-          <label htmlFor="ai-screener-input" className="sr-only">
-            Describe the stock setup you want to screen
-          </label>
+          <Search size={16} className="muted" aria-hidden="true" />
+          <label htmlFor="ai-screener-input" className="sr-only">Describe the stock setup to screen</label>
           <input
             ref={inputRef}
             id="ai-screener-input"
-            className="ai-prompt-input"
+            className="screener-prompt-input"
             value={prompt}
             maxLength={164}
             onChange={(e) => setPrompt(e.target.value)}
-            placeholder='Describe what you want (e.g. "golden cross in semiconductors", "oversold RSI under 40")…'
+            placeholder='Try "golden cross in semiconductors" or "oversold RSI under 40"…'
             autoComplete="off"
           />
-          <span className="ai-char-count mono">{prompt.length}/164</span>
-          <button
-            type="submit"
-            className="btn btn-primary btn-sm"
-            disabled={loading || prompt.trim().length < 3}
-            aria-label="Run AI Screener"
-          >
-            <ArrowRight size={14} aria-hidden="true" /> {loading ? "Scanning…" : "Scan"}
+          <span className="az-meta tabular">{prompt.length}/164</span>
+          <button type="submit" className="btn btn-primary btn-sm" disabled={loading || prompt.trim().length < 3}>
+            <span>{loading ? "Scanning…" : "Run"}</span>
+            <ArrowRight size={13} aria-hidden="true" />
           </button>
         </form>
 
-        <div className="card-sub" style={{ display: "flex", justifyContent: "space-between", flexWrap: "wrap", gap: 6 }}>
-          <span>Deterministic natural-language filter engine — free, unlimited local scans on verified US equities.</span>
-          <span>Click any popular template below to run immediately.</span>
-        </div>
-
-        {/* Popular Pre-Made Scans (live-filtered as you type) */}
-        <div className="ai-template-grid">
+        <div className="screener-templates">
           {matchingTemplates.map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              className="ai-template-card"
-              onClick={() => runScan(t.prompt, false)}
-            >
-              <div style={{ display: "flex", justifyContent: "space-between", gap: 6, width: "100%" }}>
-                <strong style={{ fontSize: 12.5 }}>{t.title}</strong>
-                <span className="badge badge-neutral">{t.category}</span>
-              </div>
-              <span className="card-sub" style={{ fontSize: 11.5 }}>{t.description}</span>
+            <button key={t.id} type="button" className="screener-tpl-btn" onClick={() => runScan(t.prompt, false)}>
+              <strong style={{ fontSize: 13 }}>{t.title}</strong>
+              <span className="az-meta">{t.description}</span>
             </button>
           ))}
         </div>
       </section>
 
       {error && <div className="banner banner-warning">{error}</div>}
+      {result && !result.mapped && <div className="banner banner-warning">{result.error_message}</div>}
 
-      {result && !result.mapped && (
-        <div className="banner banner-warning">
-          <span>{result.error_message}</span>
-        </div>
-      )}
-
-      {/* Explanation View */}
       {result?.mapped && showExplain && (
-        <section className="card ai-explain-panel">
-          <div className="card-header">
-            <h2 className="card-title">Explanation — “{result.prompt}”</h2>
-            <span className="badge badge-accent">{result.match_count} matches</span>
-          </div>
+        <section className="ws-section" style={{ maxWidth: 740 }}>
+          <h2 className="ws-section-title">Filter explanation — “{result.prompt}”</h2>
           {result.filters.length > 0 && (
-            <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
-              <strong style={{ fontSize: 12.5 }}>Applied Filters</strong>
-              {result.filters.map((f) => (
-                <div key={f.id} className="kv-item" style={{ borderBottom: "1px solid var(--border)" }}>
-                  <span>
-                    <strong className="mono">{f.label}</strong> — <span className="card-sub">{f.reason}</span>
-                  </span>
-                  <code style={{ fontSize: 11 }}>{f.rule}</code>
-                </div>
-              ))}
+            <div className="table-wrapper">
+              <table className="data-table">
+                <thead><tr><th>Filter</th><th>Reason</th><th>Rule</th></tr></thead>
+                <tbody>
+                  {result.filters.map((f) => (
+                    <tr key={f.id}>
+                      <td style={{ fontWeight: 500 }}>{f.label}</td>
+                      <td className="secondary">{f.reason}</td>
+                      <td className="mono muted" style={{ fontSize: 12 }}>{f.rule}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           )}
-          <div style={{ display: "flex", flexDirection: "column", gap: 5, marginTop: 10 }}>
-            <strong style={{ fontSize: 12.5 }}>Layout &amp; Sorting Decisions</strong>
-            <ul style={{ margin: "0 0 0 18px", padding: 0, fontSize: 12.5, color: "var(--ink-secondary)" }}>
-              {result.explanation.map((line, i) => (
-                <li key={i}>{line}</li>
-              ))}
-            </ul>
-          </div>
+          <ul className="rdoc-list" style={{ fontSize: 14 }}>
+            {result.explanation.map((line, i) => <li key={i}>{line}</li>)}
+          </ul>
         </section>
       )}
 
-      {/* Active Filter Chips + Dynamic Results Table */}
       {result?.mapped && !showExplain && (
-        <section className="card" style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-          <div className="card-header" style={{ marginBottom: 0 }}>
-            <div className="toolbar">
-              <strong style={{ fontSize: 14 }}>{result.match_count} Matching Stocks</strong>
-              {result.filters.map((f) => (
-                <span key={f.id} className="badge badge-accent">
-                  {f.label}
-                </span>
-              ))}
-            </div>
-            <span className="card-sub">
-              Sorted by <strong className="mono">{result.sort_by}</strong> ({result.sort_dir})
-            </span>
+        <section className="ws-section">
+          <div className="ws-section-head">
+            <h2 className="ws-section-title">{result.match_count} matches</h2>
+            <span className="ws-section-meta">Sorted by {result.sort_by} ({result.sort_dir})</span>
           </div>
-
-          {result.market_note && <div className="banner banner-info">{result.market_note}</div>}
-
-          {result.rows.length === 0 ? (
-            <div className="empty-state">
-              No stocks currently match all requested filters. Try loosening one condition or picking a template above.
+          {result.filters.length > 0 && (
+            <div className="toolbar" style={{ gap: 6 }}>
+              {result.filters.map((f) => <span key={f.id} className="badge badge-neutral">{f.label}</span>)}
             </div>
+          )}
+          {result.market_note && <div className="banner banner-info">{result.market_note}</div>}
+          {result.rows.length === 0 ? (
+            <EmptyState
+              title="No matching stocks"
+              description="Loosen a condition or try one of the preset scans above."
+            />
           ) : (
             <SortableTable
               id="ai-screener-results"
-              caption={`Click any ticker to open its TradingView chart with EMAs, SMAs, Fib & drawing tools`}
+              caption="Click any ticker to open its analysis page"
               rows={result.rows}
               columns={tableCols}
               rowKey={(r) => r.ticker}
@@ -338,6 +265,6 @@ export function ScreenerView({ savedTickers, onToggleSave, onSelectTicker, focus
           )}
         </section>
       )}
-    </>
+    </div>
   );
 }
