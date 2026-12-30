@@ -860,3 +860,449 @@ def run_backtest_comparison(
             w.writerows(comparison)
     return comparison
 
+
+# ---------------------------------------------------------------------------
+# 5-Gate Pre-Live Validation Engine (Data Trader Empirical Audit Framework)
+# ---------------------------------------------------------------------------
+
+def _norm_cdf(x: float) -> float:
+    import math
+    return 0.5 * (1.0 + math.erf(x / math.sqrt(2.0)))
+
+
+def _norm_ppf(p: float) -> float:
+    """Inverse standard normal CDF using scipy when available, else Acklam approximation."""
+    import math
+    p_c = min(max(float(p), 1e-12), 1.0 - 1e-12)
+    try:
+        from scipy.stats import norm
+        return float(norm.ppf(p_c))
+    except Exception:
+        # Peter J. Acklam rational approximation
+        a = [-3.969683028665376e01, 2.209460984245205e02, -2.759285104469687e02, 1.383577518672690e02, -3.066479806614716e01, 2.506628277459239e00]
+        b = [-5.447609879822406e01, 1.615858368580409e02, -1.556989798598866e02, 6.680131188771972e01, -1.328068155288572e01]
+        c = [-7.784894002430293e-03, -3.223964580411365e-01, -2.400758277161838e00, -2.549732539343734e00, 4.374664141464968e00, 2.938163982698783e00]
+        d = [7.784695709041462e-03, 3.224671290700398e-01, 2.445134137142996e00, 3.754408661907416e00]
+        plow = 0.02425
+        phigh = 1.0 - plow
+        if p_c < plow:
+            q = math.sqrt(-2.0 * math.log(p_c))
+            return (((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]) / ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1.0)
+        if p_c > phigh:
+            q = math.sqrt(-2.0 * math.log(1.0 - p_c))
+            return -(((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]) / ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1.0)
+        q = p_c - 0.5
+        r = q * q
+        return (((((a[0] * r + a[1]) * r + a[2]) * r + a[3]) * r + a[4]) * r + a[5]) * q / (((((b[0] * r + b[1]) * r + b[2]) * r + b[3]) * r + b[4]) * r + 1.0)
+
+
+def compute_deflated_sharpe_ratio(
+    returns: list[float] | np.ndarray,
+    n_trials: int = 7,
+    periods_per_year: float = 25.0,
+) -> dict[str, Any]:
+    """Bailey & Lopez de Prado (2014) Deflated Sharpe Ratio accounting for skew, kurtosis & trials."""
+    import math
+
+    arr = np.asarray(returns, dtype=float)
+    arr = arr[np.isfinite(arr)]
+    n_obs = int(arr.size)
+    m = max(1, int(n_trials))
+    if n_obs < 3:
+        return {
+            "n_obs": n_obs,
+            "n_trials": m,
+            "sharpe_annualized": 0.0,
+            "skewness": 0.0,
+            "excess_kurtosis": 0.0,
+            "expected_null_max_sr": 0.0,
+            "dsr_probability": 0.0,
+            "passes_dsr_95": False,
+            "sample_depth_ok": False,
+        }
+
+    mu = float(np.mean(arr))
+    sd = float(np.std(arr, ddof=1))
+    if sd <= 1e-12:
+        return {
+            "n_obs": n_obs,
+            "n_trials": m,
+            "sharpe_annualized": 0.0,
+            "skewness": 0.0,
+            "excess_kurtosis": 0.0,
+            "expected_null_max_sr": 0.0,
+            "dsr_probability": 0.0,
+            "passes_dsr_95": False,
+            "sample_depth_ok": n_obs >= 300,
+        }
+
+    sr = mu / sd
+    sr_ann = sr * math.sqrt(max(1.0, float(periods_per_year)))
+    z = (arr - mu) / sd
+    g3 = float(np.mean(z ** 3))
+    g4 = float(np.mean(z ** 4) - 3.0)  # excess kurtosis
+
+    gamma = 0.5772156649
+    if m <= 1:
+        sr_star = 0.0
+    else:
+        sr_star = math.sqrt(1.0 / max(n_obs - 1, 1)) * (
+            (1.0 - gamma) * _norm_ppf(1.0 - 1.0 / m)
+            + gamma * _norm_ppf(1.0 - 1.0 / (m * math.e))
+        )
+
+    se_num = max(1e-6, 1.0 - g3 * sr + ((g4 + 2.0) / 4.0) * (sr ** 2))
+    se_sr = math.sqrt(se_num / max(n_obs - 1, 1))
+    dsr_prob = float(np.clip(_norm_cdf((sr - sr_star) / max(se_sr, 1e-12)), 0.0, 1.0))
+
+    return {
+        "n_obs": n_obs,
+        "n_trials": m,
+        "sharpe_annualized": round(sr_ann, 2),
+        "skewness": round(g3, 3),
+        "excess_kurtosis": round(g4, 3),
+        "expected_null_max_sr": round(sr_star, 4),
+        "dsr_probability": round(dsr_prob, 4),
+        "passes_dsr_95": bool(dsr_prob >= 0.95),
+        "sample_depth_ok": bool(n_obs >= 300),
+    }
+
+
+def _sim_pullback_pair(
+    opens: np.ndarray,
+    closes: np.ndarray,
+    ema_fast: np.ndarray,
+    ema_slow: np.ndarray,
+    ema_200: np.ndarray,
+    rsi: np.ndarray,
+    slippage: float,
+    comm_bps_side: float,
+    start_capital: float = 10000.0,
+) -> dict[str, Any]:
+    """Fast raw-OHLC t->t+1 open pullback simulation for parameter neighborhood sweep."""
+    equity = start_capital
+    in_pos = False
+    entry_p = 0.0
+    shares = 0.0
+    trade_rets: list[float] = []
+    n = len(closes)
+    comm_rate = comm_bps_side / 10000.0
+
+    for i in range(205, n - 1):
+        c = closes[i]
+        ef = ema_fast[i]
+        es = ema_slow[i]
+        e200 = ema_200[i]
+        r = rsi[i]
+        next_open = opens[i + 1]
+        if not np.isfinite(next_open) or next_open <= 0:
+            continue
+        if not in_pos:
+            if np.isfinite(e200) and np.isfinite(ef) and c > e200 and abs(c - ef) / max(1e-6, ef) <= 0.03 and 40.0 <= r <= 58.0:
+                buy_p = next_open * (1.0 + slippage)
+                shares = (equity * (1.0 - comm_rate)) / buy_p
+                entry_p = buy_p
+                equity = 0.0
+                in_pos = True
+        else:
+            pnl_pct = (c - entry_p) / entry_p
+            if (np.isfinite(es) and c < es) or pnl_pct <= -0.06 or pnl_pct >= 0.12:
+                sell_p = next_open * (1.0 - slippage)
+                proceeds = shares * sell_p * (1.0 - comm_rate)
+                t_ret = (sell_p * (1.0 - comm_rate)) / (entry_p * (1.0 + comm_rate)) - 1.0
+                trade_rets.append(float(t_ret))
+                equity = proceeds
+                shares = 0.0
+                in_pos = False
+
+    if in_pos and shares > 0:
+        sell_p = closes[-1] * (1.0 - slippage)
+        equity = shares * sell_p * (1.0 - comm_rate)
+        t_ret = (sell_p * (1.0 - comm_rate)) / (entry_p * (1.0 + comm_rate)) - 1.0
+        trade_rets.append(float(t_ret))
+
+    tot_ret = round(((equity - start_capital) / start_capital) * 100.0, 2)
+    wins = [t for t in trade_rets if t > 0]
+    losses = [t for t in trade_rets if t <= 0]
+    wr = round((len(wins) / len(trade_rets)) * 100.0, 1) if trade_rets else 0.0
+    gw = sum(wins)
+    gl = abs(sum(losses))
+    pf = round(gw / gl, 2) if gl > 0 else (99.0 if gw > 0 else 0.0)
+    return {
+        "n_trades": len(trade_rets),
+        "total_return_pct": tot_ret,
+        "win_rate_pct": wr,
+        "profit_factor": pf,
+    }
+
+
+def run_parameter_neighborhood_stability(
+    ind_df: pd.DataFrame,
+    commission_bps: float = 5.0,
+    slippage_bps: float = 10.0,
+) -> dict[str, Any]:
+    """Sweep +/- neighbor EMA pairs around (20, 50) to detect fragile cliff-edge overfitting."""
+    pairs = [(18, 45), (19, 49), (20, 50), (21, 51), (22, 55)]
+    if ind_df.empty or len(ind_df) < 220:
+        return {
+            "neighbors": [],
+            "base_return_pct": 0.0,
+            "min_return_pct": 0.0,
+            "max_return_pct": 0.0,
+            "sign_flip": True,
+            "all_positive": False,
+            "stable": False,
+        }
+
+    opens = ind_df["Open"].to_numpy(dtype=float)
+    closes_s = ind_df["Close"].astype(float)
+    closes = closes_s.to_numpy(dtype=float)
+    ema_200 = ind_df["ema_200"].to_numpy(dtype=float) if "ema_200" in ind_df.columns else closes_s.ewm(span=200, adjust=False).mean().to_numpy(dtype=float)
+    rsi = ind_df["rsi_14"].to_numpy(dtype=float)
+    slip = slippage_bps / 10000.0
+
+    neighbors: list[dict[str, Any]] = []
+    base_ret = 0.0
+    for f_p, s_p in pairs:
+        ef = closes_s.ewm(span=f_p, adjust=False).mean().to_numpy(dtype=float)
+        es = closes_s.ewm(span=s_p, adjust=False).mean().to_numpy(dtype=float)
+        sim = _sim_pullback_pair(opens, closes, ef, es, ema_200, rsi, slip, commission_bps)
+        is_base = (f_p == 20 and s_p == 50)
+        if is_base:
+            base_ret = sim["total_return_pct"]
+        neighbors.append({"ema_fast": f_p, "ema_slow": s_p, "is_base": is_base, **sim})
+
+    rets = [n["total_return_pct"] for n in neighbors]
+    min_r = min(rets)
+    max_r = max(rets)
+    all_pos = all(r > 0 for r in rets)
+    sign_flip = bool(any((r > 0) != (base_ret > 0) for r in rets if r != 0))
+    stable = bool((not sign_flip) and base_ret > 0 and all_pos)
+    return {
+        "neighbors": neighbors,
+        "base_return_pct": round(base_ret, 2),
+        "min_return_pct": round(min_r, 2),
+        "max_return_pct": round(max_r, 2),
+        "sign_flip": sign_flip,
+        "all_positive": all_pos,
+        "stable": stable,
+    }
+
+
+def run_randomized_entry_benchmark(
+    ind_df: pd.DataFrame,
+    strategy_trades_n: int,
+    strategy_net_return_pct: float,
+    avg_hold_bars: int = 10,
+    n_simulations: int = 200,
+    commission_bps: float = 5.0,
+    slippage_bps: float = 10.0,
+    seed: int = 42,
+) -> dict[str, Any]:
+    """200-run Monte Carlo randomized-entry null benchmark with identical stop/target/cost rules."""
+    import math
+
+    if ind_df.empty or len(ind_df) < 220:
+        return {
+            "n_simulations": int(n_simulations),
+            "strategy_return_pct": round(float(strategy_net_return_pct), 2),
+            "random_median_return_pct": 0.0,
+            "random_p95_return_pct": 0.0,
+            "percentile_rank": 0.0,
+            "p_value": 1.0,
+            "buy_and_hold_return_pct": 0.0,
+            "buy_and_hold_sharpe": 0.0,
+            "beats_random_p95": False,
+            "beats_buy_and_hold": False,
+        }
+
+    opens = ind_df["Open"].to_numpy(dtype=float)
+    closes = ind_df["Close"].to_numpy(dtype=float)
+    hold = max(2, min(40, int(avg_hold_bars or 10)))
+    rt_cost = 2.0 * (commission_bps + slippage_bps) / 10000.0
+    start_i = 205
+    end_i = len(closes) - hold - 2
+
+    # Buy-and-Hold benchmark over the exact same window [205..end]
+    bh_slice = closes[start_i:]
+    bh_ret = float(((bh_slice[-1] / bh_slice[0]) - 1.0) * 100.0) if bh_slice[0] > 0 else 0.0
+    bh_daily = np.diff(bh_slice) / np.maximum(bh_slice[:-1], 1e-9)
+    bh_sd = float(np.std(bh_daily, ddof=0))
+    bh_sharpe = float((np.mean(bh_daily) / bh_sd) * math.sqrt(252.0)) if bh_sd > 1e-12 else 0.0
+
+    if end_i <= start_i + hold:
+        return {
+            "n_simulations": int(n_simulations),
+            "strategy_return_pct": round(float(strategy_net_return_pct), 2),
+            "random_median_return_pct": 0.0,
+            "random_p95_return_pct": 0.0,
+            "percentile_rank": 0.0,
+            "p_value": 1.0,
+            "buy_and_hold_return_pct": round(bh_ret, 2),
+            "buy_and_hold_sharpe": round(bh_sharpe, 2),
+            "beats_random_p95": False,
+            "beats_buy_and_hold": bool(strategy_net_return_pct > bh_ret),
+        }
+
+    # Precompute net trade return for every candidate bar i in [start_i..end_i]
+    span = end_i - start_i
+    precomp = np.zeros(span, dtype=float)
+    for k in range(span):
+        idx = start_i + k
+        entry_o = opens[idx + 1]
+        if not np.isfinite(entry_o) or entry_o <= 0:
+            continue
+        exit_c = closes[idx + 1 + hold]
+        for s in range(1, hold + 1):
+            c_bar = closes[idx + s]
+            pnl = (c_bar - entry_o) / entry_o
+            if pnl <= -0.06 or pnl >= 0.12:
+                exit_c = opens[idx + s + 1]
+                break
+        precomp[k] = (exit_c / entry_o - 1.0) - rt_cost
+
+    max_non_overlap = max(1, span // hold)
+    k_trades = max(5, min(int(strategy_trades_n or 10), max_non_overlap))
+    # Build non-overlapping slot pool starting at random phase per simulation
+    rng = np.random.default_rng(seed)
+    sim_rets = np.zeros(n_simulations, dtype=float)
+    for sim_i in range(n_simulations):
+        phase = int(rng.integers(0, hold))
+        slots = np.arange(phase, span, hold)
+        pick_n = min(k_trades, len(slots))
+        chosen = rng.choice(slots, size=pick_n, replace=False)
+        comp = float(np.prod(1.0 + np.clip(precomp[chosen], -0.95, 2.0)) - 1.0)
+        sim_rets[sim_i] = comp * 100.0
+
+    pct_rank = float(np.mean(sim_rets <= strategy_net_return_pct) * 100.0)
+    p_val = max(0.005, round(1.0 - (pct_rank / 100.0), 4))
+    rand_med = float(np.median(sim_rets))
+    rand_p95 = float(np.percentile(sim_rets, 95))
+    return {
+        "n_simulations": int(n_simulations),
+        "strategy_return_pct": round(float(strategy_net_return_pct), 2),
+        "random_median_return_pct": round(rand_med, 2),
+        "random_p95_return_pct": round(rand_p95, 2),
+        "percentile_rank": round(pct_rank, 1),
+        "p_value": p_val,
+        "buy_and_hold_return_pct": round(bh_ret, 2),
+        "buy_and_hold_sharpe": round(bh_sharpe, 2),
+        "beats_random_p95": bool(pct_rank >= 95.0),
+        "beats_buy_and_hold": bool(strategy_net_return_pct > bh_ret),
+    }
+
+
+def evaluate_prelive_validation_gates(
+    ind_df: pd.DataFrame,
+    trade_returns: list[float] | np.ndarray,
+    total_return_pct: float,
+    avg_hold_bars: int = 10,
+    execution_mode: str = "raw_ohlc",
+    commission_bps: float = 5.0,
+    slippage_bps: float = 10.0,
+    n_trials: int = 7,
+    n_random_runs: int = 200,
+) -> dict[str, Any]:
+    """Evaluate all 5 empirical Pre-Live Validation Gates honestly (never inflates results)."""
+    t_arr = np.asarray(trade_returns, dtype=float)
+    t_arr = t_arr[np.isfinite(t_arr)]
+    n_trades = int(t_arr.size)
+    periods_per_yr = max(1.0, 252.0 / max(1, int(avg_hold_bars or 10)))
+
+    dsr = compute_deflated_sharpe_ratio(t_arr, n_trials=n_trials, periods_per_year=periods_per_yr)
+    stability = run_parameter_neighborhood_stability(ind_df, commission_bps=commission_bps, slippage_bps=slippage_bps)
+    null_bm = run_randomized_entry_benchmark(
+        ind_df,
+        strategy_trades_n=max(1, n_trades),
+        strategy_net_return_pct=total_return_pct,
+        avg_hold_bars=avg_hold_bars,
+        n_simulations=n_random_runs,
+        commission_bps=commission_bps,
+        slippage_bps=slippage_bps,
+    )
+
+    g1_pass = execution_mode == "raw_ohlc"
+    g2_pass = bool(commission_bps > 0 and slippage_bps > 0)
+    rt_bps = 2.0 * (commission_bps + slippage_bps)
+
+    if n_trades >= 300 and dsr["dsr_probability"] >= 0.95:
+        g3_status = "PASS"
+    elif n_trades >= 30 and dsr["dsr_probability"] >= 0.80:
+        g3_status = "WARN"
+    else:
+        g3_status = "FAIL"
+
+    g4_status = "PASS" if stability["stable"] else "FAIL"
+
+    if null_bm["beats_random_p95"] and null_bm["beats_buy_and_hold"]:
+        g5_status = "PASS"
+    elif null_bm["percentile_rank"] >= 50.0:
+        g5_status = "WARN"
+    else:
+        g5_status = "FAIL"
+
+    gates = [
+        {
+            "id": "standard_ohlc",
+            "name": "Standard OHLC Execution",
+            "status": "PASS" if g1_pass else "FAIL",
+            "metric": "Raw OHLC t->t+1 open" if g1_pass else str(execution_mode),
+            "detail": "Fills execute strictly on real OHLC next-bar open (never synthetic Heikin Ashi closes).",
+        },
+        {
+            "id": "full_cost_accounting",
+            "name": "Full Cost Accounting",
+            "status": "PASS" if g2_pass else "FAIL",
+            "metric": f"{rt_bps:.0f} bps round-trip",
+            "detail": f"Includes {commission_bps:.1f} bps commission + {slippage_bps:.1f} bps slippage per side.",
+        },
+        {
+            "id": "sample_depth_and_dsr",
+            "name": "Sample Depth & Deflated Sharpe (DSR)",
+            "status": g3_status,
+            "metric": f"N={n_trades} · DSR={dsr['dsr_probability'] * 100:.1f}%",
+            "detail": (
+                f"Requires N >= 300 trades and DSR >= 95% (M={n_trials} trials). "
+                f"Current annualized Sharpe {dsr['sharpe_annualized']}, skew {dsr['skewness']}."
+            ),
+        },
+        {
+            "id": "parameter_stability",
+            "name": "Parameter Neighborhood Stability",
+            "status": g4_status,
+            "metric": f"{stability['min_return_pct']:+.1f}% to {stability['max_return_pct']:+.1f}%",
+            "detail": (
+                "All 5 neighboring EMA pairs stay positive with no sign flip."
+                if stability["stable"]
+                else (
+                    "Sign flip detected across neighboring EMA parameters (cliff-edge fragility)."
+                    if stability["sign_flip"]
+                    else "Base or neighboring EMA pairs failed to remain positive net of costs."
+                )
+            ),
+        },
+        {
+            "id": "null_baseline_benchmark",
+            "name": "200-Run Randomized-Entry & Buy-and-Hold",
+            "status": g5_status,
+            "metric": f"{null_bm['percentile_rank']:.1f}th pctile vs B&H {null_bm['buy_and_hold_return_pct']:+.1f}%",
+            "detail": (
+                f"Strategy {total_return_pct:+.1f}% vs random median {null_bm['random_median_return_pct']:+.1f}% "
+                f"(95th {null_bm['random_p95_return_pct']:+.1f}%, p={null_bm['p_value']:.3f})."
+            ),
+        },
+    ]
+
+    passed_count = sum(1 for g in gates if g["status"] == "PASS")
+    overall_verdict = "PASS — READY FOR SHADOW LIVE" if passed_count == 5 else "FAIL — RESEARCH ONLY"
+    return {
+        "overall_verdict": overall_verdict,
+        "passed_count": passed_count,
+        "total_gates": 5,
+        "summary": f"{passed_count}/5 pre-live validation gates passed ({overall_verdict}).",
+        "gates": gates,
+        "dsr": dsr,
+        "parameter_stability": stability,
+        "null_benchmark": null_bm,
+    }
+

@@ -44,11 +44,16 @@ or modify historical prediction records after observing market outcomes.
    (Buffett's 5 Stoic principles). Distinguish strong companies from strong
    trading setups, report contradictory evidence and invalidation levels, and
    output "No qualifying setups" when thresholds are not met.
-7. **Strategy-First Analysis Order**: For single-stock analysis and live chart
-   automation, evaluate `strategy_automation` (the 6 deterministic playbooks:
-   SMC, Breakout & Range, Trend/Fib, Divergence, Reversal, Heikin Ashi Trend)
-   FIRST and apply the best-fit playbook onto the chart before detailing
-   supporting market structure, indicators, patterns, and fundamentals.
+7. **Strategy-First & Evidence-Tiered Auto Engine**: For single-stock analysis
+   and live chart automation, evaluate `strategy_automation` (7 deterministic
+   playbooks scored across 3 orthogonal factors: Higher-TF Regime × Volatility
+   State × Liquidity/Volume Flow via `MFI(14)`, `Vol Z-Score`, `RVOL`, `VWAP`)
+   FIRST. Restrict `Auto (Best Fit)` strictly to **Tier 1** (`Volatility Squeeze`,
+   `Breakout & Range`) and **Tier 2** (`Smart Money SMC`, `Trend Pullback & Fib`,
+   `Momentum & Divergence`) playbooks — **never** auto-select **Tier 3**
+   visual-only playbooks (`Reversal & Exhaustion`, `Heikin Ashi Trend`). Always
+   execute and backtest strictly on real OHLC data and pass strategies through
+   the 5-Gate Pre-Live Validator (`evaluate_prelive_validation_gates`).
 
 ## Reference Documentation (Progressive Disclosure)
 

@@ -583,23 +583,122 @@ def test_data_trader_detectors_and_structure_keys():
 
 
 def test_strategy_automation_endpoint_and_cli():
-    """Verify Auto Strategy returns 6 ranked playbooks on API and CLI."""
+    """Verify Auto Strategy returns 7 evidence-tiered playbooks & excludes Tier 3 from Auto."""
     resp = client.get("/api/stock/INTC?timeframe=1D&include_forecast=false")
     assert resp.status_code == 200
     sa = resp.json().get("strategy_automation")
     assert sa is not None, "Missing strategy_automation on /api/stock/INTC"
     keys = {p["key"] for p in sa["playbooks"]}
-    expected = {"smc", "breakout", "trend_fib", "divergence", "reversal", "heikin_trend"}
+    expected = {"squeeze", "breakout", "smc", "trend_fib", "divergence", "reversal", "heikin_trend"}
     assert keys == expected, f"Expected {expected}, got {keys}"
     assert sa["recommended_key"] in expected
+    rec_pb = next(p for p in sa["playbooks"] if p["key"] == sa["recommended_key"])
+    assert rec_pb["evidence_tier"] in (1, 2) and rec_pb["auto_eligible"] is True
     assert isinstance(sa["reason"], str) and len(sa["reason"]) > 5
     for p in sa["playbooks"]:
         assert 0 <= p["match_score"] <= 100
         assert isinstance(p["signal_count"], int)
         assert p["bias"] in ("Bullish", "Bearish", "Neutral")
         assert isinstance(p["layers"], list) and len(p["layers"]) > 0
+        assert p["evidence_tier"] in (1, 2, 3)
+        if p["evidence_tier"] == 3:
+            assert p["auto_eligible"] is False
+
+    # 3 Orthogonal Factors check
+    orth = sa.get("orthogonal_factors")
+    assert orth is not None
+    assert set(("regime", "volatility", "liquidity_flow", "independent_count", "agreement", "collinearity_note")).issubset(orth.keys())
+    assert 0 <= orth["independent_count"] <= 3
 
     v2_resp = client.get("/api/stock/INTC/analysis-v2?timeframe=1D&horizon=swing")
     assert v2_resp.status_code == 200
     v2_sa = v2_resp.json().get("strategy_automation")
     assert v2_sa is not None and v2_sa["recommended_key"] in expected
+
+
+def test_empirical_upgrades_mfi_amt_friction_and_5gates():
+    """Verify MFI(14), Vol Z-Score, Tier 3 Auto-exclusion, AMT stability, Friction p*, and 5-Gate Validator."""
+    import numpy as np
+    import pandas as pd
+
+    scripts_dir = str(ROOT / ".agents" / "skills" / "stock-analyst" / "scripts")
+    if scripts_dir not in sys.path:
+        sys.path.insert(0, scripts_dir)
+    from indicators import compute_all_indicators, compute_mfi, compute_volume_zscore
+    from web.backend.market_structure import compute_strategy_automation, compute_volume_profile
+    from web.backend.trade_planner import calculate_position_size
+
+    # 1. MFI(14) & Volume Z-Score(20) causal unit checks
+    dates = pd.date_range("2026-01-01", periods=100, freq="B")
+    closes = np.linspace(100.0, 140.0, 100)  # Steady uptrend -> high MFI & positive HA streak
+    opens = closes - 0.6
+    highs = closes + 0.4
+    lows = opens - 0.4
+    vols = np.full(100, 1_000_000.0)
+    vols[-1] = 2_500_000.0  # Clear volume spike on final bar
+    df = pd.DataFrame({"Open": opens, "High": highs, "Low": lows, "Close": closes, "Volume": vols}, index=dates)
+    mfi = compute_mfi(df, 14)
+    vz = compute_volume_zscore(df["Volume"], 20)
+    assert float(mfi.iloc[-1]) >= 90.0
+    assert float(vz.iloc[-1]) > 1.0 or np.isnan(vz.iloc[-1])  # Constant prior std is NaN if zero variance
+    vols2 = 1_000_000.0 + np.sin(np.arange(100)) * 100_000.0
+    vols2[-1] = 2_000_000.0
+    df["Volume"] = vols2
+    ind = compute_all_indicators(df)
+    assert "mfi_14" in ind.columns and "vol_zscore_20" in ind.columns
+    assert float(ind["vol_zscore_20"].iloc[-1]) > 3.0
+
+    # Tier 3 exclusion even on a huge bullish Heikin Ashi streak
+    sa = compute_strategy_automation(ind, {"structure_regime": "Uptrend (HH/HL)"}, ema_info={"alignment": "bullish_aligned"})
+    rec = next(p for p in sa["playbooks"] if p["key"] == sa["recommended_key"])
+    assert rec["auto_eligible"] is True and rec["evidence_tier"] in (1, 2)
+    ha_pb = next(p for p in sa["playbooks"] if p["key"] == "heikin_trend")
+    assert ha_pb["auto_eligible"] is False and ha_pb["evidence_tier"] == 3
+
+    # 2. Contextual AMT Volume Profile + 50/60/70 stability + gap flag
+    vp = compute_volume_profile(df, bins=24, timeframe="1D")
+    assert vp["vah"] >= vp["poc_price"] >= vp["val"]
+    assert vp["poc_50"] is not None and vp["poc_60"] is not None and vp["poc_70"] is not None
+    assert vp["poc_drift_pct"] is not None and isinstance(vp["poc_stable"], bool)
+    assert "overnight_gap_pct" in vp
+
+    # 3. Risk-Survival & Friction Cliff p* formula check
+    ps_high = calculate_position_size(100.0, 95.0, risk_budget_usd=350.0, account_size_usd=10000.0)
+    assert ps_high["risk_pct_of_account"] == 3.5 and ps_high["risk_cap_exceeded"] is True
+    ps_ok = calculate_position_size(100.0, 95.0, risk_budget_usd=100.0, account_size_usd=10000.0)
+    assert ps_ok["risk_pct_of_account"] == 1.0 and ps_ok["risk_cap_exceeded"] is False
+
+    v2_1d = client.get("/api/stock/INTC/analysis-v2?timeframe=1D&horizon=swing")
+    assert v2_1d.status_code == 200
+    tp_1d = v2_1d.json()["trade_plan"]
+    er = tp_1d.get("execution_reality")
+    assert er is not None
+    rr1 = tp_1d["rr_ratios"]["tp1"]
+    if rr1 > 0:
+        expected_p = round(((1.0 + er["c_r"]) / (rr1 + 1.0)) * 100.0, 1)
+        assert abs(er["p_star_tp1_pct"] - expected_p) <= 0.2
+    assert er["dynamic_trailing_exit"]["ema_20"] is not None
+    assert er["dynamic_trailing_exit"]["sma_20"] is not None
+
+    v2_15m = client.get("/api/stock/INTC/analysis-v2?timeframe=15M&horizon=day")
+    if v2_15m.status_code == 200:
+        assert v2_15m.json()["trade_plan"]["execution_reality"]["friction_cliff_warning"] is True
+
+    # 4. 5-Gate Pre-Live Backtest Validator API
+    val_resp = client.get("/api/backtest/INTC/validate?years=5")
+    assert val_resp.status_code == 200, val_resp.text
+    vj = val_resp.json()
+    vg = vj.get("validation_gates")
+    assert vg is not None and vg["total_gates"] == 5 and len(vg["gates"]) == 5
+    gate_ids = {g["id"] for g in vg["gates"]}
+    assert gate_ids == {
+        "standard_ohlc",
+        "full_cost_accounting",
+        "sample_depth_and_dsr",
+        "parameter_stability",
+        "null_baseline_benchmark",
+    }
+    assert all(g["status"] in ("PASS", "WARN", "FAIL") for g in vg["gates"])
+    assert 0.0 <= vg["dsr"]["dsr_probability"] <= 1.0
+    assert len(vg["parameter_stability"]["neighbors"]) == 5
+    assert vg["null_benchmark"]["n_simulations"] == 200

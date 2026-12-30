@@ -73,7 +73,7 @@ import type {
 export type ChartTimeframe = "1M" | "5M" | "15M" | "30M" | "1H" | "4H" | "1D" | "1W" | "1MO";
 export type ChartMode = "simple" | "advanced";
 export type ChartPreset = "clean" | "trend" | "momentum" | "sr" | "fib" | "trade" | "custom";
-type LowerMode = "off" | "rsi" | "macd" | "stoch_rsi" | "adx" | "atr" | "obv";
+type LowerMode = "off" | "rsi" | "mfi" | "macd" | "stoch_rsi" | "adx" | "atr" | "obv";
 
 const CHART_PRESETS: { key: ChartPreset; label: string }[] = [
   { key: "clean", label: "Clean" },
@@ -215,8 +215,9 @@ const STRATEGY_MODE_KEY = "stock-analyst-strategy-mode-v2";
 const VALID_STRATEGY_MODES = new Set<string>([
   "off",
   "auto",
-  "smc",
+  "squeeze",
   "breakout",
+  "smc",
   "trend_fib",
   "divergence",
   "reversal",
@@ -288,6 +289,7 @@ const SMA_COLORS = {
 const LOWER_OPTIONS: { key: LowerMode; label: string }[] = [
   { key: "off", label: "None (Price + Volume)" },
   { key: "rsi", label: "RSI (14)" },
+  { key: "mfi", label: "MFI (14) — Volume Flow" },
   { key: "macd", label: "MACD (12, 26, 9)" },
   { key: "stoch_rsi", label: "Stochastic RSI" },
   { key: "adx", label: "ADX (14) + DI" },
@@ -525,7 +527,22 @@ export function StockTerminalChart({
       setShowPdhPdl(false);
       setShowAvwap(false);
       setOverrideLowerMode(null);
-      if (key === "smc") {
+      if (key === "squeeze") {
+        setCandleStyle("candles");
+        setShowEma(true);
+        setShowBb(true);
+        setShowSetupBox(true);
+        onToggleTradePlan?.(true);
+        setShowFvg(false);
+        setShowStructure(false);
+        setShowSDZones(false);
+        setShowVwap(false);
+        setShowVolProfile(false);
+        setShowCandlePatterns(false);
+        setShowLevels(false);
+        setAutoPrefs({ trendlines: false, srLines: false, fib: false, measure: false });
+        setLowerMode("mfi");
+      } else if (key === "smc") {
         setCandleStyle("candles");
         setShowEma(true);
         setShowStructure(true);
@@ -1401,6 +1418,25 @@ export function StockTerminalChart({
       rsiSeriesRef.current = rsiSeries;
       rsiObLineRef.current = rsiSeries.createPriceLine({ price: rsiPrefs.ob, color: DOWN_COLOR, lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: "OB" });
       rsiOsLineRef.current = rsiSeries.createPriceLine({ price: rsiPrefs.os, color: UP_COLOR, lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: "OS" });
+    } else if (effLower === "mfi") {
+      rsiSeriesRef.current = null;
+      rsiObLineRef.current = null;
+      rsiOsLineRef.current = null;
+      const mfiLs = chart.addSeries(
+        LineSeries,
+        {
+          color: "#10B981",
+          lineWidth: 2,
+          priceLineVisible: false,
+          lastValueVisible: true,
+          priceFormat: { type: "price", precision: 1, minMove: 0.1 },
+        },
+        2
+      );
+      mfiLs.setData(buildLineData(o.mfi_14));
+      mfiLs.createPriceLine({ price: 80, color: DOWN_COLOR, lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: "80" });
+      mfiLs.createPriceLine({ price: 50, color: pal.text, lineWidth: 1, lineStyle: LineStyle.Dotted, axisLabelVisible: false, title: "" });
+      mfiLs.createPriceLine({ price: 20, color: UP_COLOR, lineWidth: 1, lineStyle: LineStyle.Dashed, axisLabelVisible: true, title: "20" });
     } else if (effLower === "macd") {
       rsiSeriesRef.current = null;
       rsiObLineRef.current = null;
@@ -2737,15 +2773,17 @@ export function StockTerminalChart({
                     setStrategyMenuOpen(false);
                   }}
                 >
-                  <span style={{ fontWeight: 600 }}>Auto (Best Fit)</span>
+                  <span style={{ fontWeight: 600 }}>Auto (Best Fit · Tier 1/2 only)</span>
                   <span style={{ fontSize: 11, color: "var(--text-muted)", fontWeight: 400, textAlign: "left" }}>
-                    {stratAuto?.reason || "Picks the strongest strategy automatically per stock"}
+                    {stratAuto?.reason || "Selects the strongest Tier 1/2 playbook automatically (excludes Tier 3 visual-only tools)"}
                   </span>
                 </button>
                 <div className="tv-menu-sep" />
                 {(stratAuto?.playbooks || []).map((pb) => {
                   const isActive = strategyMode === pb.key;
                   const isRec = stratAuto?.recommended_key === pb.key;
+                  const tierBadge =
+                    pb.evidence_tier === 1 ? "T1" : pb.evidence_tier === 3 ? "T3 · Visual" : "T2";
                   return (
                     <button
                       key={pb.key}
@@ -2760,9 +2798,23 @@ export function StockTerminalChart({
                       }}
                     >
                       <span style={{ display: "flex", width: "100%", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
-                        <span style={{ fontWeight: 500 }}>
-                          {pb.name}
-                          {isRec ? " · Best" : ""}
+                        <span style={{ fontWeight: 500, display: "inline-flex", alignItems: "center", gap: 5 }}>
+                          <span>
+                            {pb.name}
+                            {isRec ? " · Best" : ""}
+                          </span>
+                          <span
+                            style={{
+                              fontSize: 9.5,
+                              fontWeight: 600,
+                              padding: "0 4px",
+                              borderRadius: 3,
+                              border: "1px solid var(--divider)",
+                              color: pb.evidence_tier === 1 ? "var(--positive)" : pb.evidence_tier === 3 ? "var(--warning)" : "var(--text-secondary)",
+                            }}
+                          >
+                            {tierBadge}
+                          </span>
                         </span>
                         <span className="tabular" style={{ fontSize: 10.5, color: pb.active ? "var(--positive)" : "var(--text-muted)" }}>
                           {pb.match_score}/100 · {pb.signal_count} sig
@@ -2975,7 +3027,8 @@ export function StockTerminalChart({
               <>
                 <span className="muted">
                   {" "}
-                  — {activeStrategyObj.bias} · {activeStrategyObj.match_score}/100
+                  — {activeStrategyObj.tier_label ? `${activeStrategyObj.tier_label} · ` : ""}{activeStrategyObj.bias} · {activeStrategyObj.match_score}/100
+                  {activeStrategyObj.evidence_tier === 3 ? " · Visual only (Execute on OHLC)" : ""}
                   {activeStrategyObj.signals.length ? ` · ${activeStrategyObj.signals.slice(0, 2).join(" · ")}` : ""}
                 </span>
               </>
@@ -3324,24 +3377,72 @@ export function StockTerminalChart({
               />
             )}
 
-            {/* Transparent Volume Profile Bars (Right Edge) */}
-            {!isSimple && showVolProfile && stock.volume_profile && candleRef.current && stock.volume_profile.bins.map((bin, bi) => {
-              const yTop = candleRef.current!.priceToCoordinate(bin.price_high);
-              const yBot = candleRef.current!.priceToCoordinate(bin.price_low);
-              if (yTop === null || yBot === null) return null;
-              const barH = Math.max(1.5, Math.abs(yBot - yTop) - 1);
-              const barW = (bin.pct_of_max / 100) * Math.min(115, plotBounds.width * 0.16);
+            {/* Contextual AMT Volume Profile Bars + VAH / POC / VAL lines (Right Edge) */}
+            {!isSimple && showVolProfile && stock.volume_profile && candleRef.current && (() => {
+              const vp = stock.volume_profile!;
+              const cs = candleRef.current!;
+              const pocUnstable = vp.poc_stable === false;
+              const amtLevels: { key: string; price: number | null | undefined; color: string; label: string }[] = [
+                { key: "vah", price: vp.vah, color: "#38BDF8", label: vp.vah != null ? `VAH $${vp.vah.toFixed(2)}` : "" },
+                {
+                  key: "poc",
+                  price: vp.poc_price,
+                  color: pocUnstable ? "#F59E0B" : "#F0B90B",
+                  label: vp.poc_price != null ? `${pocUnstable ? "POC? " : "POC "}$${vp.poc_price.toFixed(2)}` : "",
+                },
+                { key: "val", price: vp.val, color: "#38BDF8", label: vp.val != null ? `VAL $${vp.val.toFixed(2)}` : "" },
+              ];
               return (
-                <rect
-                  key={`vp-${bi}`}
-                  x={plotBounds.width - barW - 4}
-                  y={Math.min(yTop, yBot)}
-                  width={barW}
-                  height={barH}
-                  fill={bin.is_poc ? "rgba(240, 185, 11, 0.42)" : "rgba(56, 189, 248, 0.22)"}
-                />
+                <g className="tv-vp-layer" style={{ pointerEvents: "none" }}>
+                  {vp.bins.map((bin, bi) => {
+                    const yTop = cs.priceToCoordinate(bin.price_high);
+                    const yBot = cs.priceToCoordinate(bin.price_low);
+                    if (yTop === null || yBot === null) return null;
+                    const barH = Math.max(1.5, Math.abs(yBot - yTop) - 1);
+                    const barW = (bin.pct_of_max / 100) * Math.min(115, plotBounds.width * 0.16);
+                    return (
+                      <rect
+                        key={`vp-${bi}`}
+                        x={plotBounds.width - barW - 4}
+                        y={Math.min(yTop, yBot)}
+                        width={barW}
+                        height={barH}
+                        fill={bin.is_poc ? "rgba(240, 185, 11, 0.44)" : "rgba(56, 189, 248, 0.22)"}
+                      />
+                    );
+                  })}
+                  {amtLevels.map((lv) => {
+                    if (lv.price == null || !Number.isFinite(lv.price)) return null;
+                    const y = cs.priceToCoordinate(lv.price);
+                    if (y === null || y < 8 || y > plotBounds.height - 8) return null;
+                    return (
+                      <g key={lv.key}>
+                        <line
+                          x1={Math.max(0, plotBounds.width - 140)}
+                          x2={plotBounds.width - 4}
+                          y1={y}
+                          y2={y}
+                          stroke={lv.color}
+                          strokeWidth={lv.key === "poc" ? 1.2 : 0.9}
+                          strokeDasharray={lv.key === "poc" ? "4 2" : "3 3"}
+                        />
+                        <text
+                          x={plotBounds.width - 144}
+                          y={y + 3}
+                          textAnchor="end"
+                          fontSize={9}
+                          fontWeight={600}
+                          fill={lv.color}
+                          fontFamily="Inter, system-ui, sans-serif"
+                        >
+                          {lv.label}
+                        </text>
+                      </g>
+                    );
+                  })}
+                </g>
               );
-            })}
+            })()}
 
             {/* Non-Repainting Market Structure Markers (BOS/CHoCH & HH/HL/LH/LL) */}
             {showStructure && stock.structure && chartRef.current && candleRef.current && (() => {
@@ -3610,6 +3711,20 @@ export function StockTerminalChart({
                         </label>
                       </div>
                     </div>
+                  )}
+                </>
+              )}
+              {effLowerMode === "mfi" && (
+                <>
+                  <span className="tv-hud-label">MFI(14)</span>
+                  <span className="tv-hud-val mono" style={{ color: "#10B981" }}>{fmtPrice(o.mfi_14?.[idx])}</span>
+                  {o.vol_zscore_20?.[idx] !== null && o.vol_zscore_20?.[idx] !== undefined && (
+                    <>
+                      <span className="tv-hud-label">VolZ</span>
+                      <span className="tv-hud-val mono">
+                        {(o.vol_zscore_20[idx]! >= 0 ? "+" : "") + o.vol_zscore_20[idx]!.toFixed(2)}
+                      </span>
+                    </>
                   )}
                 </>
               )}

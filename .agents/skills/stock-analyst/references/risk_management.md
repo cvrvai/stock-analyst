@@ -41,3 +41,22 @@ into concrete, testable system rules:
   Monthly) respecting NYSE holidays and early closes.
 - Log every prediction immutably and measure real out-of-sample outcomes so the
   system improves from verified evidence rather than selective memory.
+
+## 6. Execution Reality, Friction Cliff & 5-Gate Pre-Live Validation
+- **Cost-Adjusted Break-Even Win Rate**:
+  `p* = (1 + c_R) / (R + 1)`, where `c_R = round_trip_cost / |entry - stop|`.
+  Low-timeframe setups (`1M`/`5M`/`15M`) or any trade with `c_R >= 0.10`
+  (`>= 10%` of 1R consumed by spread + slippage) trigger an explicit **Friction
+  Cliff Warning** recommending `1H/4H/1D` swing execution.
+- **Dynamic 20-MA Trailing Exit**: Provide `EMA 20` / `SMA 20` close-below
+  trailing references alongside fixed `TP1`/`TP2` targets so strong trend runs
+  are not prematurely capped at `1.5R–2R`.
+- **Risk-Survival Cap**: Default risk guidance is `0.5%–1.0%` of account equity
+  per trade (warn whenever risk exceeds `2.0%`), paired with pausing after 2
+  consecutive losing trades.
+- **5 Pre-Live Validation Gates** (`backtest.py: evaluate_prelive_validation_gates`):
+  1. **Standard OHLC Execution** (`t -> t+1` open; never synthetic HA fills).
+  2. **Full Cost Accounting** (commission + slippage per side).
+  3. **Sample Depth & Deflated Sharpe Ratio (DSR)** (Bailey & López de Prado 2014; flags `N < 300` or `DSR < 0.95`).
+  4. **Parameter Neighborhood Stability** (`±1` / `±10%` EMA sweep checking for sign flips).
+  5. **200-Run Randomized-Entry Null Benchmark** vs. Buy-and-Hold (percentile rank & `p`-value).

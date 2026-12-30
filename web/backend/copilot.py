@@ -52,8 +52,11 @@ def run_quick_backtest(ticker: str, years: int = 5, start_capital: float = 10000
     max_dd = 0.0
     in_pos = False
     entry_p = 0.0
+    entry_idx = 0
     shares = 0
     trades: list[float] = []
+    trade_pct_rets: list[float] = []
+    hold_bars: list[int] = []
 
     for i in range(205, len(ind) - 1):
         c, e20, e50, e200, r = closes[i], ema20[i], ema50[i], ema200[i], rsi[i]
@@ -66,6 +69,7 @@ def run_quick_backtest(ticker: str, years: int = 5, start_capital: float = 10000
                 shares = math.floor((equity - commission) / buy_p)
                 if shares > 0:
                     entry_p = buy_p
+                    entry_idx = i + 1
                     equity -= shares * buy_p + commission
                     in_pos = True
         else:
@@ -75,6 +79,8 @@ def run_quick_backtest(ticker: str, years: int = 5, start_capital: float = 10000
                 proceeds = shares * sell_p - commission
                 cost = shares * entry_p + commission
                 trades.append(proceeds - cost)
+                trade_pct_rets.append((proceeds - cost) / max(1e-6, cost))
+                hold_bars.append(max(1, (i + 1) - entry_idx))
                 equity += proceeds
                 shares = 0
                 in_pos = False
@@ -91,6 +97,8 @@ def run_quick_backtest(ticker: str, years: int = 5, start_capital: float = 10000
         proceeds = shares * sell_p - commission
         cost = shares * entry_p + commission
         trades.append(proceeds - cost)
+        trade_pct_rets.append((proceeds - cost) / max(1e-6, cost))
+        hold_bars.append(max(1, (len(ind) - 1) - entry_idx))
         equity += proceeds
 
     wins = [t for t in trades if t > 0]
@@ -100,19 +108,35 @@ def run_quick_backtest(ticker: str, years: int = 5, start_capital: float = 10000
     pf = round(gross_win / gross_loss, 2) if gross_loss > 0 else (99.0 if gross_win > 0 else 0.0)
     tot_ret = round(((equity - start_capital) / start_capital) * 100.0, 2)
     win_rate = round((len(wins) / len(trades)) * 100.0, 1) if trades else 0.0
+    avg_hold = int(round(float(np.mean(hold_bars)))) if hold_bars else 10
     d0 = pd.Timestamp(ind.index[205]).strftime("%Y-%m-%d")
     d1 = pd.Timestamp(ind.index[-1]).strftime("%Y-%m-%d")
+
+    from backtest import evaluate_prelive_validation_gates
+    validation_gates = evaluate_prelive_validation_gates(
+        ind,
+        trade_pct_rets,
+        tot_ret,
+        avg_hold_bars=avg_hold,
+        execution_mode="raw_ohlc",
+        commission_bps=5.0,
+        slippage_bps=5.0,
+        n_trials=7,
+        n_random_runs=200,
+    )
 
     return {
         "strategy": "EMA200 Trend Pullback to EMA20 (RSI 40-58)",
         "sample_period": f"{d0} to {d1}",
         "total_trades": len(trades),
+        "avg_hold_bars": avg_hold,
         "win_rate_pct": win_rate,
         "profit_factor": pf,
         "total_return_pct": tot_ret,
         "max_drawdown_pct": round(max_dd * 100.0, 2),
         "final_equity": round(equity, 2),
         "execution_assumptions": "Next-bar open, 0.05% slippage, $1 commission/side.",
+        "validation_gates": validation_gates,
     }
 
 

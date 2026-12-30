@@ -20,8 +20,9 @@ export interface StructureZone {
 }
 
 export type StrategyPlaybookKey =
-  | "smc"
+  | "squeeze"
   | "breakout"
+  | "smc"
   | "trend_fib"
   | "divergence"
   | "reversal"
@@ -33,6 +34,10 @@ export interface StrategyPlaybook {
   key: StrategyPlaybookKey;
   name: string;
   short_name: string;
+  evidence_tier?: 1 | 2 | 3;
+  tier_label?: string;
+  auto_eligible?: boolean;
+  exit_style?: string;
   signal_count: number;
   match_score: number;
   active: boolean;
@@ -42,11 +47,139 @@ export interface StrategyPlaybook {
   lower_panel: string;
 }
 
+export interface OrthogonalFactorsPayload {
+  regime: {
+    label: string;
+    direction: "Bullish" | "Bearish" | "Neutral";
+    confirmed: boolean;
+    summary: string;
+  };
+  volatility: {
+    label: string;
+    state: "Squeeze" | "Normal" | "Expanded";
+    bbw_pctile: number | null;
+    atr_pct: number | null;
+    confirmed: boolean;
+    summary: string;
+  };
+  liquidity_flow: {
+    label: string;
+    direction: "Accumulation" | "Distribution" | "Neutral";
+    mfi_14: number | null;
+    vol_zscore_20: number | null;
+    rvol_20: number | null;
+    above_vwap: boolean | null;
+    confirmed: boolean;
+    summary: string;
+  };
+  independent_count: number;
+  agreement: string;
+  collinearity_note: string;
+}
+
 export interface StrategyAutomationPayload {
   recommended_key: StrategyPlaybookKey;
   recommended_name: string;
   reason: string;
+  orthogonal_factors?: OrthogonalFactorsPayload | null;
   playbooks: StrategyPlaybook[];
+}
+
+export interface ExecutionReality {
+  timeframe: string;
+  rt_cost_per_share: number;
+  c_r: number;
+  friction_pct_of_1r: number;
+  p_zero_tp1_pct: number | null;
+  p_star_tp1_pct: number | null;
+  p_star_tp2_pct: number | null;
+  friction_drag_pp: number | null;
+  friction_cliff_warning: boolean;
+  friction_note: string;
+  dynamic_trailing_exit: {
+    ema_20: number | null;
+    sma_20: number | null;
+    rule: string;
+  };
+  risk_survival: {
+    risk_pct_of_account: number;
+    recommended_range_pct: string;
+    max_recommended_risk_usd: number;
+    risk_cap_exceeded: boolean;
+    daily_loss_stop: string;
+    note: string;
+  };
+}
+
+export interface ValidationGateRow {
+  id: string;
+  name: string;
+  status: "PASS" | "WARN" | "FAIL";
+  metric: string;
+  detail: string;
+}
+
+export interface BacktestValidationPayload {
+  ticker: string;
+  years: number;
+  strategy?: string;
+  sample_period?: string;
+  total_trades?: number;
+  avg_hold_bars?: number;
+  win_rate_pct?: number;
+  profit_factor?: number;
+  total_return_pct?: number;
+  max_drawdown_pct?: number;
+  final_equity?: number;
+  execution_assumptions?: string;
+  error?: string;
+  validation_gates?: {
+    overall_verdict: string;
+    passed_count: number;
+    total_gates: number;
+    summary: string;
+    gates: ValidationGateRow[];
+    dsr: {
+      n_obs: number;
+      n_trials: number;
+      sharpe_annualized: number;
+      skewness: number;
+      excess_kurtosis: number;
+      expected_null_max_sr: number;
+      dsr_probability: number;
+      passes_dsr_95: boolean;
+      sample_depth_ok: boolean;
+    };
+    parameter_stability: {
+      neighbors: {
+        ema_fast: number;
+        ema_slow: number;
+        is_base: boolean;
+        n_trades: number;
+        total_return_pct: number;
+        win_rate_pct: number;
+        profit_factor: number;
+      }[];
+      base_return_pct: number;
+      min_return_pct: number;
+      max_return_pct: number;
+      sign_flip: boolean;
+      all_positive: boolean;
+      stable: boolean;
+    };
+    null_benchmark: {
+      n_simulations: number;
+      strategy_return_pct: number;
+      random_median_return_pct: number;
+      random_p95_return_pct: number;
+      percentile_rank: number;
+      p_value: number;
+      buy_and_hold_return_pct: number;
+      buy_and_hold_sharpe: number;
+      beats_random_p95: boolean;
+      beats_buy_and_hold: boolean;
+    };
+  };
 }
 
 export interface FairValueGap {
@@ -123,6 +256,10 @@ export interface PositionSizing {
   max_planned_loss_usd: number;
   capped_by_account: boolean;
   direction: string;
+  risk_pct_of_account?: number;
+  max_recommended_risk_usd?: number;
+  risk_cap_exceeded?: boolean;
+  risk_survival_note?: string;
 }
 
 export interface TradePlan {
@@ -144,6 +281,7 @@ export interface TradePlan {
   invalidation: string;
   holding_period: string;
   position_sizing: PositionSizing;
+  execution_reality?: ExecutionReality;
   supporting_evidence: string[];
   opposing_evidence: string[];
   chart_zones: {
@@ -513,7 +651,23 @@ export interface StockPayload {
   market_session?: MarketSessionInfo;
   structure?: StructurePayload;
   strategy_automation?: StrategyAutomationPayload;
-  volume_profile?: { bins: VolumeProfileBin[]; poc_price: number | null };
+  volume_profile?: {
+    bins: VolumeProfileBin[];
+    poc_price: number | null;
+    vah?: number | null;
+    val?: number | null;
+    session_anchor?: string;
+    anchor_date?: string | null;
+    poc_50?: number | null;
+    poc_60?: number | null;
+    poc_70?: number | null;
+    poc_drift_pct?: number | null;
+    poc_stable?: boolean | null;
+    stability_note?: string;
+    overnight_gap_pct?: number | null;
+    large_gap_warning?: boolean;
+    gap_note?: string | null;
+  };
   ohlcv: {
     dates: string[];
     timestamps?: number[];
@@ -524,6 +678,9 @@ export interface StockPayload {
     volume: (number | null)[];
     avg_vol_20: (number | null)[];
     rvol_20: (number | null)[];
+    vol_zscore_20?: (number | null)[];
+    mfi_14?: (number | null)[];
+    bb_width?: (number | null)[];
     volume_spike: boolean[];
     ema_9?: (number | null)[];
     ema_20: (number | null)[];
@@ -786,5 +943,6 @@ export interface AnalysisEvidence {
   chartReferences: ChartEvidenceRef;
   strategyPlaybooks?: StrategyPlaybook[];
   recommendedStrategyKey?: StrategyPlaybookKey;
+  orthogonal_factors?: OrthogonalFactorsPayload | null;
   sourceReferences?: { name: string; url?: string; detail?: string }[];
 }

@@ -21,6 +21,7 @@ from .services import (
     REPORTS_DIR,
     DataUnavailableError,
     get_automations_status,
+    get_backtest_validation,
     get_health,
     get_overview,
     get_prediction_detail,
@@ -410,6 +411,18 @@ def api_stock_analysis_v2(
             risk_budget_usd=risk_budget,
             account_size_usd=account_size,
         )
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except DataUnavailableError as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=str(exc)) from exc
+
+
+@app.get("/api/backtest/{ticker}/validate")
+def api_backtest_validate(ticker: str, years: int = Query(5, ge=1, le=10)) -> dict[str, Any]:
+    try:
+        return get_backtest_validation(ticker, years=years)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except DataUnavailableError as exc:

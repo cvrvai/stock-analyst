@@ -62,3 +62,16 @@ Formula: `EMA_t = Close_t * alpha + EMA_{t-1} * (1 - alpha)`, where `alpha = 2 /
 - **RSI / MACD Divergence**: Backward-confirmed swing pivots (`pivot_lb=3`). Bullish when price makes a lower low (`< -0.3%`) while RSI(14) rises (`> +1.5`) or MACD histogram turns up; bearish on higher high (`> +0.3%`) with falling RSI (`< -1.5`) or weakening histogram.
 - **Candlestick Patterns**: Deterministic rules for **Bullish/Bearish Engulfing**, **Hammer**, **Shooting Star**, and **Inside Bar**, gated by ATR significance and 10-bar range location.
 - **Heikin Ashi (Visual Mode Only)**: `HA_Close = (O+H+L+C)/4`, `HA_Open[i] = (HA_Open[i-1]+HA_Close[i-1])/2`. Used exclusively for optional chart noise smoothing — all indicators, S/R levels, and forecasts remain anchored strictly to real OHLC prices.
+
+## 6. Orthogonal Factors, MFI(14) & Contextual AMT Volume Profile
+- **MFI (14)** (*Money Flow Index*): Volume-weighted typical-price momentum (`TP = (H+L+C)/3`, `RawMF = TP * Volume`). Orthogonal to price-only RSI so liquidity/flow confirmation does not merely echo price momentum.
+- **Volume Z-Score (20)**: `(Vol_t - mean(Vol_{t-20..t-1})) / std(Vol_{t-20..t-1})` computed causally on prior bars only.
+- **3 Orthogonal Factors** (avoiding collinear oscillator stacking where RSI, Stochastic, and MACD share ~86% variance):
+  1. **Higher-TF Regime**: EMA 50/200 alignment + non-repainting market structure.
+  2. **Volatility State**: 120-bar BBW percentile (`Squeeze <= 25%`, `Normal`, `Expanded >= 75%`) + `ATR%`.
+  3. **Liquidity & Flow**: `MFI(14)`, `Volume Z-Score(20)`, `RVOL(20)`, and `VWAP(20)` positioning.
+- **Evidence Tiers**:
+  - `Tier 1 · Institutional` (`auto_eligible=True`): `Volatility Squeeze (BBW + MFI + 20-MA Trail)`, `Breakout & Range`.
+  - `Tier 2 · Regime-Dependent` (`auto_eligible=True`): `Smart Money (SMC)`, `Trend Pullback & Fib`, `Momentum & Divergence`.
+  - `Tier 3 · Visual Only` (`auto_eligible=False`): `Reversal & Exhaustion`, `Heikin Ashi Trend` (excluded from Auto selection; OHLC execution only).
+- **Contextual AMT Volume Profile (`VAH / VAL / POC`)**: Computes 70% Value Area (`VAH`, `VAL`) around `POC`, anchored to the prior completed session on intraday timeframes (`1M–4H`) and visible window on `>= 1D`. Includes an automatic **`50/60/70` row-count stability check** (flags `poc_stable=False` if `POC` drifts `> 1.0%`) and an **overnight gap flag** (`|gap| >= 2.0%`).

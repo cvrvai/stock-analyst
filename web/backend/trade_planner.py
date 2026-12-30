@@ -302,6 +302,14 @@ def calculate_position_size(
     shares = max(0, min(raw_shares, max_acct_shares))
     pos_val = shares * entry
     actual_risk = shares * risk_per_share
+    risk_pct_of_acct = round((risk_b / acct) * 100.0, 2)
+    max_rec_risk_usd = round(acct * 0.01, 2)
+    risk_cap_exceeded = bool(risk_pct_of_acct > 2.0)
+    risk_survival_note = (
+        f"Exceeds 2% per-trade risk cap — consider 0.5%–1.0% (${max_rec_risk_usd:.0f} max) to survive losing streaks."
+        if risk_cap_exceeded
+        else "Within disciplined 0.5%–2.0% per-trade risk budget."
+    )
     return {
         "entry_price": round(entry, 2),
         "stop_price": round(stop, 2),
@@ -315,6 +323,10 @@ def calculate_position_size(
         "max_planned_loss_usd": round(actual_risk, 2),
         "capped_by_account": capped,
         "direction": "Long" if entry > stop else "Short",
+        "risk_pct_of_account": risk_pct_of_acct,
+        "max_recommended_risk_usd": max_rec_risk_usd,
+        "risk_cap_exceeded": risk_cap_exceeded,
+        "risk_survival_note": risk_survival_note,
     }
 
 
@@ -327,6 +339,7 @@ def generate_trade_plan(
     intel: dict[str, Any],
     risk_budget_usd: float = 100.0,
     account_size_usd: float = 10000.0,
+    timeframe: str = "1D",
 ) -> dict[str, Any]:
     """Generate a conditional Trade Plan + 3 scenarios (never forces a trade)."""
     last = ind_df.iloc[-1]
@@ -447,6 +460,50 @@ def generate_trade_plan(
     rr3 = round(abs(tp3 - entry_mid) / risk_dist, 2) if (tp3 is not None and risk_dist > 0) else 0.0
     sizing = calculate_position_size(entry_mid, stop_loss, risk_budget_usd, account_size_usd)
 
+    # Execution Reality & Friction Cliff (Data Trader Audit: p* = (1 + c_R) / (R + 1))
+    rt_cost_per_share = max(0.02, entry_mid * 0.0010)  # 10 bps round-trip (5 bps/side), min $0.02/sh
+    c_r = rt_cost_per_share / max(risk_dist, 1e-6)
+    friction_pct_of_1r = round(c_r * 100.0, 2)
+    p_star_tp1 = round(((1.0 + c_r) / (rr1 + 1.0)) * 100.0, 1) if rr1 > 0 else None
+    p_star_tp2 = round(((1.0 + c_r) / (rr2 + 1.0)) * 100.0, 1) if rr2 > 0 else None
+    p_zero_tp1 = round((1.0 / (rr1 + 1.0)) * 100.0, 1) if rr1 > 0 else None
+    friction_drag_pp = round(p_star_tp1 - p_zero_tp1, 2) if (p_star_tp1 is not None and p_zero_tp1 is not None) else None
+    tf_up = str(timeframe or "1D").upper()
+    friction_cliff_warning = bool(tf_up in ("1M", "5M", "15M") or friction_pct_of_1r >= 10.0)
+    friction_note = (
+        f"Friction Cliff warning ({tf_up}): estimated round-trip spread/slippage consumes {friction_pct_of_1r:.1f}% of 1R "
+        f"(raising TP1 break-even win rate to {p_star_tp1}%). Consider 1H/4H/1D swing timeframes to cut drag by 75%+."
+        if friction_cliff_warning
+        else f"Manageable execution drag ({friction_pct_of_1r:.1f}% of 1R · TP1 break-even {p_star_tp1}% win rate vs {p_zero_tp1}% frictionless)."
+    )
+    e20_val = float(last["ema_20"]) if pd.notna(last.get("ema_20")) else None
+    s20_val = float(last["sma_20"]) if pd.notna(last.get("sma_20")) else None
+    execution_reality = {
+        "timeframe": tf_up,
+        "rt_cost_per_share": round(rt_cost_per_share, 4),
+        "c_r": round(c_r, 4),
+        "friction_pct_of_1r": friction_pct_of_1r,
+        "p_zero_tp1_pct": p_zero_tp1,
+        "p_star_tp1_pct": p_star_tp1,
+        "p_star_tp2_pct": p_star_tp2,
+        "friction_drag_pp": friction_drag_pp,
+        "friction_cliff_warning": friction_cliff_warning,
+        "friction_note": friction_note,
+        "dynamic_trailing_exit": {
+            "ema_20": round(e20_val, 2) if e20_val is not None else None,
+            "sma_20": round(s20_val, 2) if s20_val is not None else None,
+            "rule": "Trail runners with a closing break of EMA 20 / SMA 20 to avoid capping bull trends at fixed 1.5R–2R targets.",
+        },
+        "risk_survival": {
+            "risk_pct_of_account": sizing["risk_pct_of_account"],
+            "recommended_range_pct": "0.5%–1.0%",
+            "max_recommended_risk_usd": sizing["max_recommended_risk_usd"],
+            "risk_cap_exceeded": sizing["risk_cap_exceeded"],
+            "daily_loss_stop": "Pause after 2 consecutive losing trades",
+            "note": sizing["risk_survival_note"],
+        },
+    }
+
     scenarios = {
         "bullish": {
             "title": "Bullish Scenario",
@@ -502,6 +559,7 @@ def generate_trade_plan(
         "invalidation": invalidation,
         "holding_period": holding_period,
         "position_sizing": sizing,
+        "execution_reality": execution_reality,
         "supporting_evidence": supporting,
         "opposing_evidence": opposing,
         "chart_zones": {
@@ -1128,6 +1186,7 @@ def build_v2_research_report(
         tkr, ind_df, structure, ema_info, mtf, intel,
         risk_budget_usd=risk_budget_usd,
         account_size_usd=account_size_usd,
+        timeframe=tf,
     )
     scoring = score_setup_v2(
         ind_df, structure, ema_info, mtf, intel, fund, news,

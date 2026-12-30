@@ -644,7 +644,7 @@ def get_stock_terminal_data(
 
     structure = compute_market_structure(view, timeframe=tf)
     strategy_automation = compute_strategy_automation(view, structure, ema_info=ema_info, patterns=patterns)
-    volume_profile = compute_volume_profile(view, bins=20)
+    volume_profile = compute_volume_profile(view, bins=24, timeframe=tf)
     market_session = get_market_session_status()
 
     dt_fmt = "%Y-%m-%d %H:%M" if is_intraday else "%Y-%m-%d"
@@ -690,6 +690,9 @@ def get_stock_terminal_data(
         "volume": _arr("Volume"),
         "avg_vol_20": _arr("avg_vol_20"),
         "rvol_20": _arr("rvol_20"),
+        "vol_zscore_20": _arr("vol_zscore_20"),
+        "mfi_14": _arr("mfi_14"),
+        "bb_width": _arr("bb_width"),
         "volume_spike": [bool(x) if pd.notna(x) else False for x in view["volume_spike"].to_numpy()] if "volume_spike" in view.columns else [False] * len(view),
         "ema_9": _arr("ema_9"),
         "ema_20": _arr("ema_20"),
@@ -1771,3 +1774,18 @@ def run_scan_job(universe: str = "core_multi_sector") -> dict[str, Any]:
     with _CACHE_LOCK:
         _TTL_CACHE.pop("market_intel", None)
     return _clean_json(res)
+
+
+def get_backtest_validation(ticker: str, years: int = 5) -> dict[str, Any]:
+    """Run deterministic 5-gate pre-live backtest validation with 600s TTL cache."""
+    tkr, _ = resolve_symbol(ticker)
+    yrs = max(1, min(10, int(years)))
+    ck = f"bt_val:{tkr}:{yrs}"
+    cached = _cache_get(ck, ttl_seconds=600.0)
+    if cached is not None:
+        return cached
+    from .copilot import run_quick_backtest
+    bt = run_quick_backtest(tkr, years=yrs)
+    payload = _clean_json({"ticker": tkr, "years": yrs, **bt})
+    _cache_set(ck, payload)
+    return payload

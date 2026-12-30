@@ -1,5 +1,6 @@
 import type {
   AiScreenerResult,
+  BacktestValidationPayload,
   CopilotResponse,
   FormattedReport,
   GeminiLatestPayload,
@@ -135,6 +136,10 @@ export const api = {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(body),
     }),
+  backtestValidate: (ticker: string, years = 5) =>
+    fetchJson<BacktestValidationPayload>(
+      `/api/backtest/${encodeURIComponent(ticker)}/validate?years=${encodeURIComponent(String(years))}`
+    ),
   positionSize: (body: { entry_price: number; stop_price: number; risk_budget_usd: number; account_size_usd: number }) =>
     fetchJson<PositionSizing>("/api/position-size", {
       method: "POST",

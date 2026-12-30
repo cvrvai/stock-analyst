@@ -133,6 +133,34 @@ def compute_vwap(df: pd.DataFrame, window: int = 20) -> pd.Series:
     return tp_vol / vol_sum
 
 
+def compute_mfi(df: pd.DataFrame, period: int = 14) -> pd.Series:
+    """Strictly causal Money Flow Index (MFI) — volume-weighted momentum oscillator."""
+    tp = (df["High"].astype(float) + df["Low"].astype(float) + df["Close"].astype(float)) / 3.0
+    vol = df["Volume"].astype(float).fillna(0.0)
+    raw_mf = tp * vol
+    delta_tp = tp.diff()
+    pos_mf = raw_mf.where(delta_tp > 0, 0.0)
+    neg_mf = raw_mf.where(delta_tp < 0, 0.0)
+    pos_sum = pos_mf.rolling(period, min_periods=period).sum()
+    neg_sum = neg_mf.rolling(period, min_periods=period).sum()
+    mfr = pos_sum / neg_sum.replace(0.0, np.nan)
+    mfi = 100.0 - (100.0 / (1.0 + mfr))
+    both_zero = (pos_sum == 0) & (neg_sum == 0)
+    only_pos = (neg_sum == 0) & (pos_sum > 0)
+    only_neg = (pos_sum == 0) & (neg_sum > 0)
+    mfi = mfi.where(~only_pos, 100.0).where(~only_neg, 0.0).where(~both_zero, 50.0)
+    return mfi
+
+
+def compute_volume_zscore(volume: pd.Series, window: int = 20) -> pd.Series:
+    """Strictly causal volume Z-score against the prior `window` bars."""
+    v = volume.astype(float)
+    prior = v.shift(1)
+    mu = prior.rolling(window, min_periods=5).mean()
+    sd = prior.rolling(window, min_periods=5).std(ddof=0).replace(0.0, np.nan)
+    return (v - mu) / sd
+
+
 def compute_all_indicators(df: pd.DataFrame, cfg: dict[str, Any] | None = None) -> pd.DataFrame:
     """Compute standardized EMAs (20/50/200), momentum, volatility, and volume indicators."""
     if df.empty:
@@ -210,6 +238,8 @@ def compute_all_indicators(df: pd.DataFrame, cfg: dict[str, Any] | None = None) 
     avg_vol = v.shift(1).rolling(rvol_lb, min_periods=5).mean()
     out["avg_vol_20"] = avg_vol
     out["rvol_20"] = v / avg_vol.replace(0.0, np.nan)
+    out["vol_zscore_20"] = compute_volume_zscore(v, rvol_lb)
+    out["mfi_14"] = compute_mfi(out, 14)
     out["obv"] = compute_obv(c, v)
     vwap_w = int(cfg.get("volume", {}).get("vwap", {}).get("rolling_window_daily", 20))
     out["vwap_20"] = compute_vwap(out, vwap_w)

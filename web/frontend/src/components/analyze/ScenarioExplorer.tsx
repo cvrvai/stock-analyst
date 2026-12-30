@@ -18,6 +18,11 @@ export function ScenarioExplorer({
   if (!tradePlan) return null;
   const sc = tradePlan.scenarios;
   const cond = tradePlan.conditional_plan;
+  const er = tradePlan.execution_reality;
+  const trailLabel =
+    er?.dynamic_trailing_exit?.ema_20 != null && er?.dynamic_trailing_exit?.sma_20 != null
+      ? `EMA 20 ${fmtUsd(er.dynamic_trailing_exit.ema_20)} / SMA 20 ${fmtUsd(er.dynamic_trailing_exit.sma_20)}`
+      : null;
 
   const cards: {
     key: ScenarioKey;
@@ -34,6 +39,7 @@ export function ScenarioExplorer({
         { label: "Required confirmation", value: cond?.bullish?.required_rvol ? `Close + ${cond.bullish.required_rvol} volume` : "Closing price + volume" },
         { label: "Supporting evidence", value: tradePlan.supporting_evidence?.[0] || "Awaiting upside break" },
         { label: "Potential objective", value: tradePlan.has_valid_setup ? fmtUsd(tradePlan.take_profit_1) : (sc.bullish.next_resistance || "N/A") },
+        ...(trailLabel ? [{ label: "Dynamic 20-MA trail", value: trailLabel }] : []),
         { label: "Invalidation", value: sc.bullish.invalidation },
       ],
     },
@@ -46,6 +52,7 @@ export function ScenarioExplorer({
         { label: "Required confirmation", value: cond?.bearish?.confirmation_requirement || "Close below support with volume" },
         { label: "Supporting evidence", value: tradePlan.opposing_evidence?.[0] || "Downside break risk" },
         { label: "Potential objective", value: sc.bearish.next_support || "N/A" },
+        ...(trailLabel ? [{ label: "Dynamic 20-MA trail", value: trailLabel }] : []),
         { label: "Invalidation", value: sc.bearish.invalidation },
       ],
     },
@@ -102,6 +109,16 @@ export function ScenarioExplorer({
           );
         })}
       </div>
+
+      {er?.friction_cliff_warning && (
+        <div
+          className="banner banner-warning"
+          style={{ marginTop: 10, fontSize: 12.5, padding: "8px 12px" }}
+          role="note"
+        >
+          <strong>Execution Friction Warning:</strong> {er.friction_note}
+        </div>
+      )}
     </section>
   );
 }

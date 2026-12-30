@@ -93,21 +93,25 @@ export function buildAnalysisEvidence(
   let seq = 1;
   const nextOrder = () => String(seq++).padStart(2, "0");
 
-  // 01 — Strategy Analysis FIRST (evaluates all 6 playbooks & auto-applies best fit onto the chart)
+  // 01 — Strategy Analysis FIRST (evaluates all 7 evidence-tiered playbooks & auto-applies best Tier 1/2 fit)
   const sa = stock.strategy_automation || v2?.strategy_automation || null;
   if (sa && sa.playbooks && sa.playbooks.length > 0) {
     const sorted = [...sa.playbooks].sort(
-      (a, b) => b.match_score - a.match_score || b.signal_count - a.signal_count
+      (a, b) =>
+        (a.evidence_tier ?? 2) - (b.evidence_tier ?? 2) ||
+        b.match_score - a.match_score ||
+        b.signal_count - a.signal_count
     );
-    const best = sorted.find((p) => p.key === sa.recommended_key) || sorted[0];
-    const runnerUp = sorted.find((p) => p.key !== best.key) || null;
+    const best = sorted.find((p) => p.key === sa.recommended_key) || sorted.find((p) => p.auto_eligible !== false) || sorted[0];
+    const runnerUp = sorted.find((p) => p.key !== best.key && p.auto_eligible !== false) || null;
     const invLevel =
       best.bias === "Bearish"
         ? levels?.immediate_resistance ?? st?.immediate_resistance ?? stock.levels.resistance
         : levels?.immediate_support ?? st?.immediate_support ?? stock.levels.support;
     const topSignals = best.signals.length > 0 ? best.signals.join(", ") : "balanced structure signals";
+    const orthNote = sa.orthogonal_factors ? ` 3-factor check: ${sa.orthogonal_factors.agreement}.` : "";
     const obsSecond = runnerUp
-      ? ` Runner-up is ${runnerUp.name} (${runnerUp.match_score}/100, ${runnerUp.signal_count} sig).`
+      ? ` Runner-up is ${runnerUp.name} (${runnerUp.match_score}/100, T${runnerUp.evidence_tier ?? 2}).`
       : "";
 
     out.push({
@@ -119,26 +123,27 @@ export function buildAnalysisEvidence(
       asOf,
       source: "quantitative",
       category: "strategy",
-      observation: `${best.name} ranks #1 (${best.match_score}/100 · ${best.bias}) driven by ${topSignals}, so it is automatically applied to the chart above.${obsSecond} Rows below break down each supporting signal in detail.`,
+      observation: `${best.name} (${best.tier_label || "Tier 2"}) ranks #1 among auto-eligible playbooks (${best.match_score}/100 · ${best.bias}) driven by ${topSignals}.${orthNote}${obsSecond} Tier 3 visual-only tools are excluded from auto-selection.`,
       evidence: sorted
-        .slice(0, 4)
-        .map((p) => `${p.name} ${p.match_score}/100 (${p.signal_count} sig)`)
+        .slice(0, 5)
+        .map((p) => `[T${p.evidence_tier ?? 2}] ${p.name} ${p.match_score}/100 (${p.signal_count} sig)`)
         .join(" · "),
-      interpretation: `Automatically displays: ${best.layers.join(", ")}. Select any strategy chip below to switch chart overlays immediately, or review rows 02+ for market structure, momentum, volume, patterns, and fundamentals.`,
+      interpretation: `Automatically displays: ${best.layers.join(", ")} (exit model: ${best.exit_style || "Structure"}). Select any strategy chip below to switch overlays; Tier 3 playbooks are manual/visual-only with OHLC execution.`,
       invalidation:
         invLevel !== null && invLevel !== undefined
           ? `A confirmed ${timeframe} close ${best.bias === "Bearish" ? "above" : "below"} ${fmtUsd(invLevel)} shifts the active bias.`
           : undefined,
       calculation:
-        "Deterministic 6-playbook confluence engine scoring Smart Money (FVG/BOS/CHoCH/S&D), Breakout & Range, Trend Pullback & Fib, Momentum & Divergence, Reversal & Exhaustion, and Heikin Ashi Trend strictly from real calculated metrics.",
+        "Evidence-tiered 7-playbook engine scoring 3 orthogonal dimensions (Higher-TF Regime × Volatility State × Liquidity/Flow via MFI(14) + Vol Z-Score + RVOL + VWAP) to avoid stacking collinear oscillators. Auto strictly selects Tier 1/2 playbooks only.",
       actionLabel: `Show ${best.name} on chart`,
       status: "interpreted",
       chartAvailable: aligned,
       chartReferences: {
-        label: `${best.name} (${best.match_score}/100)`,
+        label: `${best.name} (${best.match_score}/100 · T${best.evidence_tier ?? 2})`,
       },
       strategyPlaybooks: sorted,
       recommendedStrategyKey: best.key,
+      orthogonal_factors: sa.orthogonal_factors ?? null,
     });
   }
 

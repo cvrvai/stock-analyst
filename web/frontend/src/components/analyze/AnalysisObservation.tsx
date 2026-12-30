@@ -95,20 +95,26 @@ export const AnalysisObservation = forwardRef<HTMLDivElement, Props>(function An
             >
               Auto (Best Fit)
             </button>
-            {item.strategyPlaybooks!.map((pb) => (
-              <button
-                key={pb.key}
-                type="button"
-                className="tv-ind-chip tabular"
-                aria-pressed={strategyMode === pb.key}
-                onClick={(e) => {
-                  e.stopPropagation();
-                  onSelectStrategyMode(pb.key);
-                }}
-              >
-                {pb.short_name} {pb.match_score}
-              </button>
-            ))}
+            {item.strategyPlaybooks!.map((pb) => {
+              const tierShort = pb.evidence_tier ? `T${pb.evidence_tier}` : "";
+              const tip = `${pb.tier_label || "Tier 2"}${pb.exit_style ? ` · ${pb.exit_style}` : ""}`;
+              return (
+                <button
+                  key={pb.key}
+                  type="button"
+                  className="tv-ind-chip tabular"
+                  aria-pressed={strategyMode === pb.key}
+                  title={tip}
+                  style={pb.evidence_tier === 3 ? { opacity: 0.78 } : undefined}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSelectStrategyMode(pb.key);
+                  }}
+                >
+                  {tierShort ? `${tierShort} ` : ""}{pb.short_name} {pb.match_score}
+                </button>
+              );
+            })}
             <button
               type="button"
               className="tv-ind-chip"

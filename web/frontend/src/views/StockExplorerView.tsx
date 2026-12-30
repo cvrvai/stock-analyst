@@ -9,6 +9,7 @@ import { ResearchDocument } from "../components/analyze/ResearchDocument";
 import { ResearchLayout } from "../components/analyze/ResearchLayout";
 import { ScenarioExplorer } from "../components/analyze/ScenarioExplorer";
 import { StockHeader } from "../components/analyze/StockHeader";
+import { ValidationGatesPanel } from "../components/ValidationGatesPanel";
 import { EmptyState } from "../components/ui/EmptyState";
 import { PropertyList } from "../components/ui/PropertyList";
 import { SkeletonLoader } from "../components/ui/SkeletonLoader";
@@ -133,8 +134,9 @@ export function StockExplorerView({
       if (
         raw === "off" ||
         raw === "auto" ||
-        raw === "smc" ||
+        raw === "squeeze" ||
         raw === "breakout" ||
+        raw === "smc" ||
         raw === "trend_fib" ||
         raw === "divergence" ||
         raw === "reversal" ||
@@ -789,8 +791,31 @@ export function StockExplorerView({
                     { label: "EMA 200", value: fmtUsd(stock?.ema_info?.ema_200) },
                     { label: "SMA 20 / 50 / 200", value: `${fmtUsd(stock?.sma_info?.sma_20)} / ${fmtUsd(stock?.sma_info?.sma_50)} / ${fmtUsd(stock?.sma_info?.sma_200)}` },
                     { label: "RSI (14)", value: stock ? fmtNum(stock.ohlcv.rsi_14[stock.ohlcv.rsi_14.length - 1], 1) : "—" },
+                    { label: "MFI (14)", value: stock?.ohlcv.mfi_14 ? fmtNum(stock.ohlcv.mfi_14[stock.ohlcv.mfi_14.length - 1], 1) : "—" },
                     { label: "MACD histogram", value: stock ? fmtNum(stock.ohlcv.macd_hist[stock.ohlcv.macd_hist.length - 1], 3) : "—" },
                     { label: "Relative volume (20D)", value: stock ? `${fmtNum(stock.ohlcv.rvol_20[stock.ohlcv.rvol_20.length - 1], 2)}x` : "—" },
+                    {
+                      label: "Volume Z-Score (20D)",
+                      value:
+                        stock?.ohlcv.vol_zscore_20 && stock.ohlcv.vol_zscore_20[stock.ohlcv.vol_zscore_20.length - 1] != null
+                          ? `${stock.ohlcv.vol_zscore_20[stock.ohlcv.vol_zscore_20.length - 1]! >= 0 ? "+" : ""}${fmtNum(stock.ohlcv.vol_zscore_20[stock.ohlcv.vol_zscore_20.length - 1], 2)}`
+                          : "—",
+                    },
+                    {
+                      label: "AMT Value Area (VAL / POC / VAH)",
+                      value: stock?.volume_profile?.poc_price != null
+                        ? `${fmtUsd(stock.volume_profile.val)} / ${fmtUsd(stock.volume_profile.poc_price)} / ${fmtUsd(stock.volume_profile.vah)}`
+                        : "—",
+                    },
+                    {
+                      label: "POC 50/60/70 stability",
+                      value: stock?.volume_profile?.poc_drift_pct != null
+                        ? `${stock.volume_profile.poc_stable ? "Stable" : "Fragile"} (drift ${stock.volume_profile.poc_drift_pct}%)`
+                        : "—",
+                    },
+                    ...(stock?.volume_profile?.large_gap_warning && stock.volume_profile.overnight_gap_pct != null
+                      ? [{ label: "Overnight gap flag", value: fmtPct(stock.volume_profile.overnight_gap_pct, true) }]
+                      : []),
                     { label: "Market structure", value: v2?.structure?.structure_regime || "—" },
                     { label: "Prev day high / low", value: `${fmtUsd(v2?.structure?.pdh)} / ${fmtUsd(v2?.structure?.pdl)}` },
                   ]}
@@ -892,9 +917,43 @@ export function StockExplorerView({
                     { label: "Shares", value: String(activeSizing.shares) },
                     { label: "Position value", value: fmtUsd(activeSizing.position_value_usd) },
                     { label: "Max planned loss", value: fmtUsd(activeSizing.max_planned_loss_usd), tone: "negative" },
+                    { label: "Account risk %", value: activeSizing.risk_pct_of_account != null ? `${fmtNum(activeSizing.risk_pct_of_account, 2)}% (cap 0.5–1.0% rec.)` : "—" },
                     { label: "Account allocation", value: `${fmtNum(activeSizing.account_allocation_pct, 1)}%` },
+                    ...(tp?.execution_reality
+                      ? [
+                          {
+                            label: "Friction drag (% of 1R)",
+                            value: `${tp.execution_reality.friction_pct_of_1r.toFixed(1)}% ($${tp.execution_reality.rt_cost_per_share.toFixed(3)}/sh RT)`,
+                          },
+                          {
+                            label: "Break-even win rate (p*)",
+                            value: tp.execution_reality.p_star_tp1_pct != null
+                              ? `TP1 ${tp.execution_reality.p_star_tp1_pct}% · TP2 ${tp.execution_reality.p_star_tp2_pct ?? "—"}%`
+                              : "—",
+                          },
+                          {
+                            label: "Dynamic 20-MA trail",
+                            value: `EMA 20 ${fmtUsd(tp.execution_reality.dynamic_trailing_exit.ema_20)} / SMA 20 ${fmtUsd(tp.execution_reality.dynamic_trailing_exit.sma_20)}`,
+                          },
+                        ]
+                      : []),
                   ]}
                 />
+              )}
+              {(activeSizing?.risk_cap_exceeded || tp?.execution_reality?.friction_cliff_warning) && (
+                <div className="banner banner-warning" style={{ marginTop: 10, fontSize: 12, padding: "8px 10px" }}>
+                  {activeSizing?.risk_cap_exceeded && (
+                    <div><strong>Risk-Survival Warning:</strong> {activeSizing.risk_survival_note}</div>
+                  )}
+                  {tp?.execution_reality?.friction_cliff_warning && (
+                    <div><strong>Friction Cliff:</strong> {tp.execution_reality.friction_note}</div>
+                  )}
+                </div>
+              )}
+              {tp?.execution_reality?.risk_survival?.daily_loss_stop && (
+                <div className="az-meta" style={{ marginTop: 8 }}>
+                  Rule: {tp.execution_reality.risk_survival.daily_loss_stop}. {tp.execution_reality.dynamic_trailing_exit.rule}
+                </div>
               )}
             </section>
           </div>
@@ -986,6 +1045,8 @@ export function StockExplorerView({
                 />
               </section>
             )}
+
+            <ValidationGatesPanel ticker={displayTicker} />
           </div>
         )}
       </section>

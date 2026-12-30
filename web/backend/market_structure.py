@@ -65,28 +65,120 @@ def get_market_session_status(now_utc: datetime | None = None) -> dict[str, str]
     }
 
 
-def compute_volume_profile(df: pd.DataFrame, bins: int = 20) -> dict[str, Any]:
-    """Price-binned Volume Profile across the visible DataFrame window."""
-    if df.empty or "Volume" not in df.columns:
-        return {"bins": [], "poc_price": None}
-    work = df.tail(260)
+def _bin_volume_profile(
+    work: pd.DataFrame, n_bins: int
+) -> tuple[np.ndarray, np.ndarray, int, float | None, float | None, float | None]:
+    """Compute price-binned volume histogram, POC, and 70% Value Area (VAH/VAL)."""
     lo = float(work["Low"].min())
     hi = float(work["High"].max())
-    if not np.isfinite(lo) or not np.isfinite(hi) or hi <= lo:
-        return {"bins": [], "poc_price": None}
+    if not np.isfinite(lo) or not np.isfinite(hi) or hi <= lo or n_bins < 1:
+        return np.array([]), np.array([]), 0, None, None, None
 
-    edges = np.linspace(lo, hi, bins + 1)
-    vols = np.zeros(bins, dtype=float)
+    edges = np.linspace(lo, hi, n_bins + 1)
+    vols = np.zeros(n_bins, dtype=float)
     tp = ((work["High"] + work["Low"] + work["Close"]) / 3.0).to_numpy(dtype=float)
     vv = work["Volume"].fillna(0.0).to_numpy(dtype=float)
-
-    indices = np.clip(np.digitize(tp, edges) - 1, 0, bins - 1)
+    indices = np.clip(np.digitize(tp, edges) - 1, 0, n_bins - 1)
     for idx_b, vol_v in zip(indices, vv):
-        if np.isfinite(vol_v):
+        if np.isfinite(vol_v) and vol_v > 0:
             vols[idx_b] += vol_v
 
+    total_v = float(vols.sum())
+    if total_v <= 0:
+        return edges, vols, 0, None, None, None
+
+    poc_idx = int(np.argmax(vols))
+    poc_price = round((float(edges[poc_idx]) + float(edges[poc_idx + 1])) / 2.0, 2)
+
+    # Expand outward from POC picking the larger neighboring bin until 70% of volume is covered
+    target_v = 0.70 * total_v
+    lo_i = poc_idx
+    hi_i = poc_idx
+    cum_v = float(vols[poc_idx])
+    while cum_v < target_v and (lo_i > 0 or hi_i < n_bins - 1):
+        left_v = float(vols[lo_i - 1]) if lo_i > 0 else -1.0
+        right_v = float(vols[hi_i + 1]) if hi_i < n_bins - 1 else -1.0
+        if right_v >= left_v and hi_i < n_bins - 1:
+            hi_i += 1
+            cum_v += float(vols[hi_i])
+        elif lo_i > 0:
+            lo_i -= 1
+            cum_v += float(vols[lo_i])
+        else:
+            break
+
+    val = round(float(edges[lo_i]), 2)
+    vah = round(float(edges[hi_i + 1]), 2)
+    return edges, vols, poc_idx, poc_price, vah, val
+
+
+def compute_volume_profile(df: pd.DataFrame, bins: int = 24, timeframe: str = "1D") -> dict[str, Any]:
+    """Contextual AMT Volume Profile (VAH / VAL / POC) + 50/60/70 row-count stability check."""
+    empty_res: dict[str, Any] = {
+        "bins": [],
+        "poc_price": None,
+        "vah": None,
+        "val": None,
+        "session_anchor": "visible_window",
+        "anchor_date": None,
+        "poc_50": None,
+        "poc_60": None,
+        "poc_70": None,
+        "poc_drift_pct": None,
+        "poc_stable": None,
+        "stability_note": "Insufficient bars for volume profile stability check.",
+        "overnight_gap_pct": None,
+        "large_gap_warning": False,
+        "gap_note": None,
+    }
+    if df.empty or "Volume" not in df.columns:
+        return empty_res
+
+    work = df.tail(260)
+    intraday = timeframe.upper() in ("1M", "5M", "15M", "30M", "1H", "4H")
+    anchor_df = work
+    session_anchor = "visible_window"
+    anchor_date: str | None = None
+    overnight_gap_pct: float | None = None
+
+    if intraday and len(work) >= 8:
+        try:
+            idx_ts = pd.to_datetime(work.index)
+            if idx_ts.tz is not None:
+                idx_et = idx_ts.tz_convert(ET_TZ)
+            else:
+                idx_et = idx_ts
+            date_strs = idx_et.strftime("%Y-%m-%d").to_numpy()
+            uniq_dates = list(dict.fromkeys(date_strs))
+            if len(uniq_dates) >= 2:
+                prev_d = uniq_dates[-2]
+                curr_d = uniq_dates[-1]
+                prev_mask = date_strs == prev_d
+                curr_mask = date_strs == curr_d
+                prev_slice = work.iloc[prev_mask]
+                curr_slice = work.iloc[curr_mask]
+                if len(prev_slice) >= 4:
+                    anchor_df = prev_slice
+                    session_anchor = "prior_session"
+                    anchor_date = str(prev_d)
+                if len(prev_slice) >= 1 and len(curr_slice) >= 1:
+                    prev_close = float(prev_slice["Close"].iloc[-1])
+                    curr_open = float(curr_slice["Open"].iloc[0])
+                    if np.isfinite(prev_close) and prev_close > 0 and np.isfinite(curr_open):
+                        overnight_gap_pct = round(((curr_open - prev_close) / prev_close) * 100.0, 2)
+        except Exception:
+            pass
+    elif len(work) >= 2:
+        prev_close = float(work["Close"].iloc[-2])
+        curr_open = float(work["Open"].iloc[-1])
+        if np.isfinite(prev_close) and prev_close > 0 and np.isfinite(curr_open):
+            overnight_gap_pct = round(((curr_open - prev_close) / prev_close) * 100.0, 2)
+
+    edges, vols, poc_idx, poc_price, vah, val = _bin_volume_profile(anchor_df, bins)
+    if poc_price is None or edges.size == 0:
+        return empty_res
+
     max_v = float(vols.max()) if vols.size else 0.0
-    poc_idx = int(np.argmax(vols)) if max_v > 0 else 0
     out_bins = []
     for i in range(bins):
         p_lo, p_hi = float(edges[i]), float(edges[i + 1])
@@ -98,8 +190,48 @@ def compute_volume_profile(df: pd.DataFrame, bins: int = 20) -> dict[str, Any]:
             "pct_of_max": round((float(vols[i]) / max_v) * 100.0, 1) if max_v > 0 else 0.0,
             "is_poc": i == poc_idx and max_v > 0,
         })
-    poc_price = round((float(edges[poc_idx]) + float(edges[poc_idx + 1])) / 2.0, 2) if max_v > 0 else None
-    return {"bins": out_bins, "poc_price": poc_price}
+
+    # 50 / 60 / 70 row-count stability check ("The 60-Row Trap" guard)
+    _, _, _, poc_50, _, _ = _bin_volume_profile(anchor_df, 50)
+    _, _, _, poc_60, _, _ = _bin_volume_profile(anchor_df, 60)
+    _, _, _, poc_70, _, _ = _bin_volume_profile(anchor_df, 70)
+    poc_vals = [p for p in (poc_50, poc_60, poc_70) if p is not None and np.isfinite(p)]
+    poc_drift_pct: float | None = None
+    poc_stable: bool | None = None
+    stability_note = "Insufficient data for 50/60/70 stability check."
+    if len(poc_vals) == 3 and (poc_60 or 0) > 0:
+        poc_drift_pct = round(((max(poc_vals) - min(poc_vals)) / max(float(poc_60), 1e-6)) * 100.0, 2)
+        poc_stable = bool(poc_drift_pct <= 1.0)
+        stability_note = (
+            f"Stable POC across 50/60/70 rows (drift {poc_drift_pct:.2f}%)"
+            if poc_stable
+            else f"Fragile POC: shifts {poc_drift_pct:.2f}% across 50/60/70 rows — avoid relying on a single-row POC"
+        )
+
+    large_gap_warning = bool(overnight_gap_pct is not None and abs(overnight_gap_pct) >= 2.0)
+    gap_note = (
+        f"Large overnight gap ({overnight_gap_pct:+.2f}%) — prior-session AMT value area may be displaced."
+        if large_gap_warning and overnight_gap_pct is not None
+        else None
+    )
+
+    return {
+        "bins": out_bins,
+        "poc_price": poc_price,
+        "vah": vah,
+        "val": val,
+        "session_anchor": session_anchor,
+        "anchor_date": anchor_date,
+        "poc_50": poc_50,
+        "poc_60": poc_60,
+        "poc_70": poc_70,
+        "poc_drift_pct": poc_drift_pct,
+        "poc_stable": poc_stable,
+        "stability_note": stability_note,
+        "overnight_gap_pct": overnight_gap_pct,
+        "large_gap_warning": large_gap_warning,
+        "gap_note": gap_note,
+    }
 
 
 def _fmt_idx_date(idx_val: Any, intraday: bool) -> str:
@@ -635,17 +767,20 @@ def compute_strategy_automation(
     ema_info: dict[str, Any] | None = None,
     patterns: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Deterministically score 6 chart strategy playbooks from verified signals.
+    """Deterministically score 7 evidence-tiered chart strategy playbooks.
 
-    Unifies all implemented strategies (SMC/FVG/BOS/CHoCH/S&D, Breakout/Range/Volume,
-    EMA Trend/Fib/VWAP, Divergence/RSI/MACD, Reversal/BB/StochRSI/Candles, Heikin Ashi Trend)
-    so the chart and scheduled automations can automatically apply the best-fit setup.
+    Evaluates 3 orthogonal dimensions (Higher-TF Regime x Volatility State x
+    Liquidity/Volume Flow) to avoid stacking collinear oscillators (RSI/Stoch/MACD).
+    Restricts Auto (Best Fit) strictly to Tier 1 / Tier 2 (`auto_eligible=True`)
+    playbooks so Tier 3 visual-only tools (Reversal/Candles, Heikin Ashi Trend)
+    are never automatically selected for execution framing.
     """
     if ind_df.empty or len(ind_df) < 15:
         return {
             "recommended_key": "smc",
             "recommended_name": "Smart Money (SMC)",
-            "reason": "Insufficient bars to score strategies; defaulting to structure view.",
+            "reason": "Insufficient bars to score strategies; defaulting to Tier 2 structure view.",
+            "orthogonal_factors": None,
             "playbooks": [],
         }
 
@@ -657,6 +792,19 @@ def compute_strategy_automation(
     macd_h = float(last["macd_hist"]) if pd.notna(last.get("macd_hist")) else None
     bb_up = float(last["bb_upper"]) if pd.notna(last.get("bb_upper")) else None
     bb_lo = float(last["bb_lower"]) if pd.notna(last.get("bb_lower")) else None
+    mfi = float(last["mfi_14"]) if pd.notna(last.get("mfi_14")) else None
+    vol_z = float(last["vol_zscore_20"]) if pd.notna(last.get("vol_zscore_20")) else None
+    atr_pct = float(last["atr_pct"]) * 100.0 if pd.notna(last.get("atr_pct")) else None
+    vwap_20 = float(last["vwap_20"]) if pd.notna(last.get("vwap_20")) else None
+    ema_20 = float(last["ema_20"]) if pd.notna(last.get("ema_20")) else None
+    ema_50 = float(last["ema_50"]) if pd.notna(last.get("ema_50")) else None
+    ema_200 = float(last["ema_200"]) if pd.notna(last.get("ema_200")) else None
+
+    bbw_pctile: float | None = None
+    if "bb_width" in ind_df.columns:
+        bbw_ser = ind_df["bb_width"].dropna().tail(120)
+        if len(bbw_ser) >= 20:
+            bbw_pctile = round(float(bbw_ser.rank(pct=True).iloc[-1] * 100.0), 1)
 
     ema_info = ema_info or {}
     patterns = patterns or {}
@@ -676,30 +824,143 @@ def compute_strategy_automation(
     imm_res = structure.get("immediate_resistance")
     imm_sup = structure.get("immediate_support")
 
+    # --- 3 Orthogonal Factor Assessment (Regime x Volatility x Liquidity/Flow) ---
+    struct_regime = str(structure.get("structure_regime") or "Mixed")
+    if ema_al == "bullish_aligned" or (ema_50 and ema_200 and close > ema_50 > ema_200):
+        reg_dir = "Bullish"
+        reg_confirmed = "Downtrend" not in struct_regime
+    elif ema_al == "bearish_aligned" or (ema_50 and ema_200 and close < ema_50 < ema_200):
+        reg_dir = "Bearish"
+        reg_confirmed = "Uptrend" not in struct_regime
+    else:
+        reg_dir = "Neutral"
+        reg_confirmed = False
+    reg_summary = f"{reg_dir} EMA 50/200 stack · {struct_regime}"
+
+    if bbw_pctile is not None and bbw_pctile <= 25.0:
+        vol_state = "Squeeze"
+        vol_confirmed = True
+    elif bbw_pctile is not None and bbw_pctile >= 75.0:
+        vol_state = "Expanded"
+        vol_confirmed = False
+    else:
+        vol_state = "Normal"
+        vol_confirmed = bbw_pctile is not None and bbw_pctile <= 45.0
+    vol_parts = []
+    if bbw_pctile is not None:
+        vol_parts.append(f"BBW pctile {bbw_pctile:.0f}%")
+    if atr_pct is not None:
+        vol_parts.append(f"ATR {atr_pct:.2f}%")
+    vol_summary = f"{vol_state}" + (f" ({' · '.join(vol_parts)})" if vol_parts else "")
+
+    above_vwap = bool(close >= vwap_20) if (vwap_20 is not None and close > 0) else None
+    if (mfi is not None and mfi >= 52.0) and (above_vwap is not False):
+        flow_dir = "Accumulation"
+        flow_confirmed = bool((rvol is not None and rvol >= 1.0) or (vol_z is not None and vol_z >= 0.0) or mfi >= 56.0)
+    elif (mfi is not None and mfi <= 48.0) and (above_vwap is not True):
+        flow_dir = "Distribution"
+        flow_confirmed = bool((rvol is not None and rvol >= 1.0) or (vol_z is not None and vol_z >= 0.0) or mfi <= 44.0)
+    else:
+        flow_dir = "Neutral"
+        flow_confirmed = False
+    flow_parts = []
+    if mfi is not None:
+        flow_parts.append(f"MFI {mfi:.1f}")
+    if vol_z is not None:
+        flow_parts.append(f"VolZ {vol_z:+.2f}")
+    if rvol is not None:
+        flow_parts.append(f"RVOL {rvol:.2f}x")
+    if above_vwap is not None:
+        flow_parts.append("above VWAP" if above_vwap else "below VWAP")
+    flow_summary = f"{flow_dir}" + (f" ({' · '.join(flow_parts)})" if flow_parts else "")
+
+    indep_count = int(reg_confirmed) + int(vol_confirmed) + int(flow_confirmed)
+    dir_conflict = (
+        (reg_dir == "Bullish" and flow_dir == "Distribution")
+        or (reg_dir == "Bearish" and flow_dir == "Accumulation")
+    )
+    if dir_conflict:
+        agreement_lbl = f"{indep_count}/3 Divergent (Regime vs Flow)"
+    else:
+        agreement_lbl = (
+            "3/3 Aligned" if indep_count == 3 else
+            "2/3 Partial" if indep_count == 2 else
+            "1/3 Weak" if indep_count == 1 else
+            "0/3 Unconfirmed"
+        )
+    orthogonal_factors = {
+        "regime": {
+            "label": "Higher-TF Regime",
+            "direction": reg_dir,
+            "confirmed": bool(reg_confirmed),
+            "summary": reg_summary,
+        },
+        "volatility": {
+            "label": "Volatility State",
+            "state": vol_state,
+            "bbw_pctile": bbw_pctile,
+            "atr_pct": round(atr_pct, 2) if atr_pct is not None else None,
+            "confirmed": bool(vol_confirmed),
+            "summary": vol_summary,
+        },
+        "liquidity_flow": {
+            "label": "Liquidity & Flow",
+            "direction": flow_dir,
+            "mfi_14": round(mfi, 1) if mfi is not None else None,
+            "vol_zscore_20": round(vol_z, 2) if vol_z is not None else None,
+            "rvol_20": round(rvol, 2) if rvol is not None else None,
+            "above_vwap": above_vwap,
+            "confirmed": bool(flow_confirmed),
+            "summary": flow_summary,
+        },
+        "independent_count": indep_count,
+        "agreement": agreement_lbl,
+        "collinearity_note": "Scores 3 independent dimensions (Regime x Volatility x Volume Flow) instead of stacking collinear oscillators (RSI/Stoch/MACD share ~86% variance).",
+    }
+
     def _bias_from_dir(val: int) -> str:
         return "Bullish" if val > 0 else "Bearish" if val < 0 else "Neutral"
 
-    # 1. Smart Money (SMC): FVG + BOS/CHoCH + Supply/Demand + Swings
-    smc_sigs: list[str] = []
-    smc_score = 18
-    smc_dir = 0
-    if fvgs:
-        smc_sigs.append(f"{len(fvgs)} active FVG{'s' if len(fvgs) != 1 else ''}")
-        smc_score += min(32, 16 + len(fvgs) * 6)
-        smc_dir += 1 if fvgs[-1].get("kind") == "bullish" else -1
-    if bos_choch:
-        ev = bos_choch[-1]
-        smc_sigs.append(f"Recent {ev.get('type')} ({ev.get('direction')})")
-        smc_score += 24
-        smc_dir += 1 if ev.get("direction") == "bullish" else -1
-    if supplies or demands:
-        smc_sigs.append(f"{len(supplies)} supply / {len(demands)} support zones")
-        smc_score += 18
-    if len(swings) >= 4:
-        smc_sigs.append(f"Structure: {structure.get('structure_regime', 'Mixed')}")
-        smc_score += 10
+    def _ordinal(val: float) -> str:
+        n_int = int(round(val))
+        if 11 <= (n_int % 100) <= 13:
+            sfx = "th"
+        else:
+            sfx = {1: "st", 2: "nd", 3: "rd"}.get(n_int % 10, "th")
+        return f"{n_int}{sfx}"
 
-    # 2. Breakout & Range: Consolidation + RVOL/Spikes + Proximity to S/R + Breakout Patterns
+    # 1. Volatility Squeeze (Tier 1): BBW Squeeze + MFI(14) + Vol Z-Score + Dynamic 20-MA Trail
+    sq_sigs: list[str] = []
+    sq_score = 12
+    sq_dir = 0
+    if bbw_pctile is not None and bbw_pctile <= 25.0:
+        sq_sigs.append(f"BBW squeeze ({_ordinal(bbw_pctile)} pctile)")
+        sq_score += 34
+    elif bbw_pctile is not None and bbw_pctile <= 40.0:
+        sq_sigs.append(f"BBW contracting ({_ordinal(bbw_pctile)} pctile)")
+        sq_score += 18
+    if mfi is not None:
+        if mfi >= 52.0:
+            sq_sigs.append(f"MFI(14) {mfi:.1f} inflow")
+            sq_score += 22
+            sq_dir += 1
+        elif mfi <= 48.0:
+            sq_sigs.append(f"MFI(14) {mfi:.1f} outflow")
+            sq_score += 22
+            sq_dir -= 1
+    if (vol_z is not None and vol_z >= 1.0) or (rvol is not None and rvol >= 1.2):
+        sq_sigs.append(f"Volume impulse (Z {vol_z:+.2f})" if vol_z is not None else f"RVOL {rvol:.2f}x")
+        sq_score += 18
+    elif bbw_pctile is not None and bbw_pctile <= 30.0 and rvol is not None and rvol <= 0.85:
+        sq_sigs.append(f"Tight dry-volume coil ({rvol:.2f}x)")
+        sq_score += 18
+    if ema_al in ("bullish_aligned", "bearish_aligned") and ema_20 is not None:
+        sq_sigs.append(f"EMA 20 trail ${ema_20:.2f}")
+        sq_score += 16
+        if sq_dir == 0:
+            sq_dir = 1 if ema_al == "bullish_aligned" else -1
+
+    # 2. Breakout & Range (Tier 1): Consolidation + RVOL/Spikes + Proximity to S/R + Breakout Patterns
     brk_sigs: list[str] = []
     brk_score = 15
     brk_dir = 0
@@ -723,7 +984,27 @@ def compute_strategy_automation(
         brk_sigs.append(f"RVOL {rvol:.2f}x" if rvol is not None else f"{len(spikes)} volume spikes")
         brk_score += 18
 
-    # 3. Trend Pullback & Fib: EMA alignment + ADX + Pullback/Retest + Swing range
+    # 3. Smart Money (SMC) (Tier 2): FVG + BOS/CHoCH + Supply/Demand + Swings
+    smc_sigs: list[str] = []
+    smc_score = 18
+    smc_dir = 0
+    if fvgs:
+        smc_sigs.append(f"{len(fvgs)} active FVG{'s' if len(fvgs) != 1 else ''}")
+        smc_score += min(32, 16 + len(fvgs) * 6)
+        smc_dir += 1 if fvgs[-1].get("kind") == "bullish" else -1
+    if bos_choch:
+        ev = bos_choch[-1]
+        smc_sigs.append(f"Recent {ev.get('type')} ({ev.get('direction')})")
+        smc_score += 24
+        smc_dir += 1 if ev.get("direction") == "bullish" else -1
+    if supplies or demands:
+        smc_sigs.append(f"{len(supplies)} supply / {len(demands)} support zones")
+        smc_score += 18
+    if len(swings) >= 4:
+        smc_sigs.append(f"Structure: {struct_regime}")
+        smc_score += 10
+
+    # 4. Trend Pullback & Fib (Tier 2): EMA alignment + ADX + Pullback/Retest + Swing range
     tf_sigs: list[str] = []
     tf_score = 14
     tf_dir = 0
@@ -741,7 +1022,7 @@ def compute_strategy_automation(
         tf_sigs.append("Swing Fib range available")
         tf_score += 10
 
-    # 4. Momentum & Divergence: Verified RSI/MACD divergences + extreme RSI + candles
+    # 5. Momentum & Divergence (Tier 2): Verified RSI/MACD divergences + extreme RSI + candles
     div_sigs: list[str] = []
     div_score = 10
     div_dir = 0
@@ -761,7 +1042,7 @@ def compute_strategy_automation(
         div_sigs.append(f"Recent {candles[-1].get('name')}")
         div_score += 14
 
-    # 5. Reversal & Exhaustion: Double top/bottom + CHoCH + BB touch + reversal candles
+    # 6. Reversal & Exhaustion (Tier 3 — Visual Only, excluded from Auto)
     rev_sigs: list[str] = []
     rev_score = 10
     rev_dir = 0
@@ -790,7 +1071,7 @@ def compute_strategy_automation(
         rev_score += 18
         rev_dir += 1 if c.get("bias") == "bullish" else -1
 
-    # 6. Heikin Ashi Trend: consecutive HA bars + EMA alignment + MACD hist
+    # 7. Heikin Ashi Trend (Tier 3 — Visual Only, NEVER auto-selected or used for fills)
     ha_sigs: list[str] = []
     ha_score = 12
     ha_dir = 0
@@ -825,21 +1106,29 @@ def compute_strategy_automation(
 
     playbooks = [
         {
-            "key": "smc",
-            "name": "Smart Money (SMC)",
-            "short_name": "SMC",
-            "signal_count": len(smc_sigs),
-            "match_score": min(100, smc_score),
-            "active": len(smc_sigs) >= 2,
-            "bias": _bias_from_dir(smc_dir),
-            "signals": smc_sigs[:3],
-            "layers": ["EMA 20/50/200", "BOS/CHoCH", "FVG", "Supply/Support", "Setup Box"],
-            "lower_panel": "off",
+            "key": "squeeze",
+            "name": "Volatility Squeeze",
+            "short_name": "Squeeze",
+            "evidence_tier": 1,
+            "tier_label": "Tier 1 · Institutional",
+            "auto_eligible": True,
+            "exit_style": "Dynamic 20-MA trail",
+            "signal_count": len(sq_sigs),
+            "match_score": min(100, sq_score),
+            "active": len(sq_sigs) >= 2 and (bbw_pctile is not None and bbw_pctile <= 40.0),
+            "bias": _bias_from_dir(sq_dir),
+            "signals": sq_sigs[:3],
+            "layers": ["Bollinger", "EMA 20/50/200", "Setup Box", "MFI (14)"],
+            "lower_panel": "mfi",
         },
         {
             "key": "breakout",
             "name": "Breakout & Range",
             "short_name": "Breakout",
+            "evidence_tier": 1,
+            "tier_label": "Tier 1 · Institutional",
+            "auto_eligible": True,
+            "exit_style": "Structure + 20-MA trail",
             "signal_count": len(brk_sigs),
             "match_score": min(100, brk_score),
             "active": len(brk_sigs) >= 2,
@@ -849,9 +1138,29 @@ def compute_strategy_automation(
             "lower_panel": "off",
         },
         {
+            "key": "smc",
+            "name": "Smart Money (SMC)",
+            "short_name": "SMC",
+            "evidence_tier": 2,
+            "tier_label": "Tier 2 · Regime-Dependent",
+            "auto_eligible": True,
+            "exit_style": "Zone + Structure",
+            "signal_count": len(smc_sigs),
+            "match_score": min(100, smc_score),
+            "active": len(smc_sigs) >= 2,
+            "bias": _bias_from_dir(smc_dir),
+            "signals": smc_sigs[:3],
+            "layers": ["EMA 20/50/200", "BOS/CHoCH", "FVG", "Supply/Support", "Setup Box"],
+            "lower_panel": "off",
+        },
+        {
             "key": "trend_fib",
             "name": "Trend Pullback & Fib",
             "short_name": "Trend/Fib",
+            "evidence_tier": 2,
+            "tier_label": "Tier 2 · Regime-Dependent",
+            "auto_eligible": True,
+            "exit_style": "20-MA / Swing trail",
             "signal_count": len(tf_sigs),
             "match_score": min(100, tf_score),
             "active": len(tf_sigs) >= 2,
@@ -864,6 +1173,10 @@ def compute_strategy_automation(
             "key": "divergence",
             "name": "Momentum & Divergence",
             "short_name": "Divergence",
+            "evidence_tier": 2,
+            "tier_label": "Tier 2 · Regime-Dependent",
+            "auto_eligible": True,
+            "exit_style": "Structure confirmation",
             "signal_count": len(div_sigs),
             "match_score": min(100, div_score),
             "active": len(div_sigs) >= 1 and bool(divs or (rsi is not None and (rsi <= 35 or rsi >= 65))),
@@ -876,6 +1189,10 @@ def compute_strategy_automation(
             "key": "reversal",
             "name": "Reversal & Exhaustion",
             "short_name": "Reversal",
+            "evidence_tier": 3,
+            "tier_label": "Tier 3 · Visual Only",
+            "auto_eligible": False,
+            "exit_style": "Manual · OHLC confirmation",
             "signal_count": len(rev_sigs),
             "match_score": min(100, rev_score),
             "active": len(rev_sigs) >= 2,
@@ -888,6 +1205,10 @@ def compute_strategy_automation(
             "key": "heikin_trend",
             "name": "Heikin Ashi Trend",
             "short_name": "HA Trend",
+            "evidence_tier": 3,
+            "tier_label": "Tier 3 · Visual Only",
+            "auto_eligible": False,
+            "exit_style": "Visual only · Execute on OHLC",
             "signal_count": len(ha_sigs),
             "match_score": min(100, ha_score),
             "active": ha_streak >= 3,
@@ -898,11 +1219,14 @@ def compute_strategy_automation(
         },
     ]
 
-    best = max(playbooks, key=lambda p: (p["match_score"], p["signal_count"]))
+    # Restrict Auto (Best Fit) strictly to Tier 1 / Tier 2 playbooks (never Tier 3 visual-only)
+    eligible = [p for p in playbooks if p["auto_eligible"]]
+    best = max(eligible, key=lambda p: (p["match_score"], p["signal_count"], -p["evidence_tier"]))
     reason_parts = best["signals"][:2] if best["signals"] else ["Balanced default structure"]
     return {
         "recommended_key": best["key"],
         "recommended_name": best["name"],
-        "reason": f"Best fit ({best['match_score']}/100): {' · '.join(reason_parts)}",
+        "reason": f"Best fit ({best['tier_label']} · {best['match_score']}/100): {' · '.join(reason_parts)}",
+        "orthogonal_factors": orthogonal_factors,
         "playbooks": playbooks,
     }
