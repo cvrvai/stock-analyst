@@ -534,7 +534,7 @@ export function StockTerminalChart({
       if (key === "squeeze") {
         setCandleStyle("candles");
         setShowEma(true);
-        setShowBb(true);
+        setShowBb(false);
         setShowSetupBox(true);
         onToggleTradePlan?.(true);
         setShowFvg(false);
@@ -579,7 +579,7 @@ export function StockTerminalChart({
       } else if (key === "trend_fib") {
         setCandleStyle("candles");
         setShowEma(true);
-        setShowVwap(true);
+        setShowVwap(false);
         setShowSetupBox(true);
         onToggleTradePlan?.(true);
         setAutoPrefs({ trendlines: false, srLines: false, fib: true, measure: false });
@@ -609,7 +609,7 @@ export function StockTerminalChart({
       } else if (key === "reversal") {
         setCandleStyle("candles");
         setShowEma(true);
-        setShowBb(true);
+        setShowBb(false);
         setShowCandlePatterns(true);
         setShowLevels(true);
         setShowSetupBox(true);

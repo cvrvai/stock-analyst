@@ -1295,7 +1295,7 @@ def compute_strategy_automation(
             "active": len(sq_sigs) >= 2 and (bbw_pctile is not None and bbw_pctile <= 40.0),
             "bias": _bias_from_dir(sq_dir),
             "signals": sq_sigs[:3],
-            "layers": ["Bollinger", "EMA 20/50/200", "Setup Box", "MFI (14)"],
+            "layers": ["EMA 20/50/200", "Setup Box", "MFI (14)"],
             "lower_panel": "mfi",
         },
         {
@@ -1343,7 +1343,7 @@ def compute_strategy_automation(
             "active": len(tf_sigs) >= 2,
             "bias": _bias_from_dir(tf_dir),
             "signals": tf_sigs[:3],
-            "layers": ["EMA 20/50/200", "Auto Fib", "VWAP", "Setup Box", "ADX"],
+            "layers": ["EMA 20/50/200", "Auto Fib", "Setup Box", "ADX"],
             "lower_panel": "adx",
         },
         {
@@ -1375,7 +1375,7 @@ def compute_strategy_automation(
             "active": len(rev_sigs) >= 2,
             "bias": _bias_from_dir(rev_dir),
             "signals": rev_sigs[:3],
-            "layers": ["Bollinger", "Candles", "S/R", "Setup Box", "Stoch RSI"],
+            "layers": ["EMA 20/50/200", "Candles", "S/R", "Setup Box", "Stoch RSI"],
             "lower_panel": "stoch_rsi",
         },
         {
