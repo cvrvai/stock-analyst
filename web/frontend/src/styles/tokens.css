@@ -1960,7 +1960,7 @@ dialog.compare-dialog {
 .tv-chart-card {
   border: 1px solid var(--divider);
   border-radius: var(--r-panel);
-  overflow: hidden;
+  overflow: visible;
   background: var(--bg);
 }
 
@@ -1968,6 +1968,17 @@ dialog.compare-dialog {
   display: flex;
   flex-direction: column;
   background: var(--bg);
+  border-radius: var(--r-panel);
+}
+
+.tv-chart-shell > .tv-toolbar {
+  border-top-left-radius: var(--r-panel);
+  border-top-right-radius: var(--r-panel);
+}
+
+.tv-chart-shell > .tv-workspace-row {
+  border-bottom-left-radius: var(--r-panel);
+  border-bottom-right-radius: var(--r-panel);
 }
 
 .tv-chart-shell.is-fullscreen {
@@ -2213,8 +2224,11 @@ dialog.compare-dialog {
   position: absolute;
   top: calc(100% + 4px);
   right: 0;
-  z-index: 40;
+  z-index: 45;
   min-width: 240px;
+  max-height: min(440px, 70vh);
+  overflow-y: auto;
+  overscroll-behavior: contain;
   padding: 10px;
   border-radius: var(--r-menu);
   background: var(--bg-elevated);
@@ -2224,6 +2238,12 @@ dialog.compare-dialog {
   flex-direction: column;
   gap: 6px;
   font-size: 12.5px;
+}
+
+.tv-ind-popover > *,
+.tv-auto-popover > *,
+.tv-tf-popover > * {
+  flex-shrink: 0;
 }
 
 .tv-ind-popover {

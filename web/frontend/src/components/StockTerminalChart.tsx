@@ -2475,7 +2475,12 @@ export function StockTerminalChart({
               <ChevronDown size={11} aria-hidden="true" />
             </button>
             {indMenuOpen && (
-              <div className="tv-ind-popover" role="menu" aria-label="Chart indicators">
+              <div
+                className="tv-ind-popover"
+                role="menu"
+                aria-label="Chart indicators"
+                onWheel={(e) => e.stopPropagation()}
+              >
                 <div className="tv-ind-head">
                   <strong>Indicators &amp; Presets</strong>
                   <button
@@ -2787,13 +2792,14 @@ export function StockTerminalChart({
                 className="tv-tf-popover"
                 role="menu"
                 aria-label="Automated chart strategies"
-                style={{ left: 0, right: "auto", minWidth: 290, maxWidth: 330, padding: 8, zIndex: 35 }}
+                onWheel={(e) => e.stopPropagation()}
+                style={{ left: 0, right: "auto", minWidth: 290, maxWidth: 335, maxHeight: "min(410px, 66vh)", overflowY: "auto", padding: 8, zIndex: 45 }}
               >
                 <button
                   type="button"
                   className="tv-ind-radio"
                   aria-pressed={strategyMode === "auto"}
-                  style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 2, padding: "7px 8px" }}
+                  style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 2, padding: "6px 8px" }}
                   onClick={() => {
                     lastAppliedStrategyRef.current = "";
                     setStrategyMode("auto");
@@ -2805,17 +2811,6 @@ export function StockTerminalChart({
                     {stratAuto?.reason || "Selects the strongest Tier 1/2 playbook automatically (excludes Tier 3 visual-only tools)"}
                   </span>
                 </button>
-                <label className="tv-ind-item">
-                  <input
-                    type="checkbox"
-                    checked={showPdhPdl}
-                    onChange={(e) => {
-                      if (isSimple && e.target.checked) setChartMode("advanced");
-                      setShowPdhPdl(e.target.checked);
-                    }}
-                  />
-                  <span>Session Levels (PDH/PMH/HOD)</span>
-                </label>
                 <div className="tv-menu-sep" />
                 {(stratAuto?.playbooks || []).map((pb) => {
                   const isActive = strategyMode === pb.key;
@@ -2828,7 +2823,7 @@ export function StockTerminalChart({
                       type="button"
                       className="tv-ind-radio"
                       aria-pressed={isActive}
-                      style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 2, padding: "6px 8px" }}
+                      style={{ display: "flex", flexDirection: "column", alignItems: "flex-start", gap: 2, padding: "5px 8px" }}
                       onClick={() => {
                         lastAppliedStrategyRef.current = "";
                         setStrategyMode(pb.key);
@@ -2864,17 +2859,6 @@ export function StockTerminalChart({
                     </button>
                   );
                 })}
-                <label className="tv-ind-item">
-                  <input
-                    type="checkbox"
-                    checked={showPdhPdl}
-                    onChange={(e) => {
-                      if (isSimple && e.target.checked) setChartMode("advanced");
-                      setShowPdhPdl(e.target.checked);
-                    }}
-                  />
-                  <span>Session Levels (PDH/PMH/HOD)</span>
-                </label>
                 <div className="tv-menu-sep" />
                 <button
                   type="button"
@@ -2902,7 +2886,12 @@ export function StockTerminalChart({
               <ChevronDown size={11} aria-hidden="true" />
             </button>
             {analysisMenuOpen && (
-              <div className="tv-tf-popover" role="menu" style={{ left: 0, right: "auto", minWidth: 220, padding: 10 }}>
+              <div
+                className="tv-tf-popover"
+                role="menu"
+                onWheel={(e) => e.stopPropagation()}
+                style={{ left: 0, right: "auto", minWidth: 225, padding: 10 }}
+              >
                 <label className="tv-ind-item">
                   <input
                     type="checkbox"
