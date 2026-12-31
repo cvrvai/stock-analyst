@@ -8,6 +8,62 @@ export interface MarketSessionInfo {
   et_time: string;
   local_time: string;
   timezone: string;
+  is_after_10am_window?: boolean;
+  is_opening_chop?: boolean;
+  is_regular_hours?: boolean;
+}
+
+export interface FirstLookGate {
+  id: string;
+  short_label: string;
+  rule: string;
+  status: "pass" | "fail" | "standby" | "wait" | "na";
+  passed: boolean;
+  value: string;
+  level?: number | null;
+}
+
+export interface FirstLookChecklistPayload {
+  passed_count: number;
+  price_gates_passed: number;
+  total_gates: number;
+  verdict: string;
+  evaluation_mode: string;
+  et_time: string;
+  ict_time: string;
+  scanner_a: {
+    in_play: boolean;
+    gap_pct: number | null;
+    rvol: number | null;
+    catalyst_count: number;
+  };
+  levels: {
+    pdh: number | null;
+    pdl: number | null;
+    pmh: number | null;
+    pml: number | null;
+    hod: number | null;
+    lod: number | null;
+    prev_day_close: number | null;
+    sma_200_daily: number | null;
+  };
+  gates: FirstLookGate[];
+}
+
+export interface SessionLevelsPayload {
+  pdh: number | null;
+  pdl: number | null;
+  prev_day_close: number | null;
+  today_open: number | null;
+  sma_200_daily: number | null;
+  gap_pct: number | null;
+  rvol_daily: number | null;
+  pmh: number | null;
+  pml: number | null;
+  hod: number | null;
+  lod: number | null;
+  prior_hod?: number | null;
+  session_date?: string | null;
 }
 
 export interface StructureZone {
@@ -229,6 +285,13 @@ export interface StructurePayload {
   major_support: number | null;
   pdh: number | null;
   pdl: number | null;
+  pmh?: number | null;
+  pml?: number | null;
+  hod?: number | null;
+  lod?: number | null;
+  sma_200_daily?: number | null;
+  prev_day_close?: number | null;
+  gap_pct?: number | null;
   fair_value_gaps?: FairValueGap[];
   divergences?: DivergenceSignal[];
   candlestick_patterns?: CandlestickPatternSignal[];
@@ -452,6 +515,8 @@ export interface StockV2Analysis {
   data_freshness: string;
   limitations: string[];
   market_session: MarketSessionInfo;
+  session_levels?: SessionLevelsPayload;
+  first_look_checklist?: FirstLookChecklistPayload;
   lead_table: { field: string; result: string; tone: string }[];
   final_conclusion: FinalConclusion;
   bottom_summary?: BottomSummary;
@@ -532,7 +597,7 @@ export interface ScreenerFilter {
 export interface ScreenerColumn {
   key: string;
   label: string;
-  type: "text" | "usd" | "pct" | "pct_signed" | "number" | "num1" | "num2" | "num3" | "vol" | "badge";
+  type: "text" | "usd" | "pct" | "pct_signed" | "number" | "num1" | "num2" | "num3" | "vol" | "badge" | "gates";
   align: "left" | "right";
 }
 
@@ -541,6 +606,7 @@ export interface AiScreenerResult {
   prompt: string;
   error_message?: string;
   as_of?: string | null;
+  market_session?: MarketSessionInfo;
   universe_scanned?: number;
   match_count?: number;
   sort_by?: string;
@@ -644,11 +710,14 @@ export interface StockPayload {
   ticker: string;
   resolved_from?: string | null;
   timeframe: string;
+  include_extended?: boolean;
   data_as_of: string;
   data_source: string;
   data_freshness: string;
   limitations: string[];
   market_session?: MarketSessionInfo;
+  session_levels?: SessionLevelsPayload;
+  first_look_checklist?: FirstLookChecklistPayload;
   structure?: StructurePayload;
   strategy_automation?: StrategyAutomationPayload;
   volume_profile?: {
@@ -671,6 +740,7 @@ export interface StockPayload {
   ohlcv: {
     dates: string[];
     timestamps?: number[];
+    is_extended?: boolean[];
     open: (number | null)[];
     high: (number | null)[];
     low: (number | null)[];
@@ -883,6 +953,7 @@ export interface GeminiPerformancePayload {
 export type EvidenceSource = "quantitative" | "gemini" | "market_data";
 
 export type EvidenceCategory =
+  | "checklist"
   | "support"
   | "resistance"
   | "consolidation"
@@ -920,6 +991,7 @@ export interface ChartEvidenceRef {
   swingPoints?: { idx: number; price: number; label: string; kind: "high" | "low" }[];
   trendline?: { p1: { idx: number; price: number }; p2: { idx: number; price: number } };
   divergenceLine?: { idx1: number; price1: number; idx2: number; price2: number; indicator: "rsi" | "macd"; kind: "bullish" | "bearish" };
+  sessionLevels?: { key: string; label: string; price: number; passed?: boolean; color?: string }[];
   label?: string;
 }
 
@@ -941,6 +1013,7 @@ export interface AnalysisEvidence {
   status: EvidenceStatus;
   chartAvailable: boolean;
   chartReferences: ChartEvidenceRef;
+  checklistGates?: FirstLookGate[];
   strategyPlaybooks?: StrategyPlaybook[];
   recommendedStrategyKey?: StrategyPlaybookKey;
   orthogonal_factors?: OrthogonalFactorsPayload | null;

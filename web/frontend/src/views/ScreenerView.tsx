@@ -30,6 +30,7 @@ function trendTone(val: string): "positive" | "negative" | "warning" | "neutral"
 
 export function ScreenerView({ savedTickers, onToggleSave, onSelectTicker, focusToken = 0 }: Props) {
   const [templates, setTemplates] = useState<ScreenerTemplate[]>([]);
+  const [funnelStage, setFunnelStage] = useState<"all" | "scanner_a" | "scanner_b">("all");
   const [prompt, setPrompt] = useState("");
   const [loading, setLoading] = useState(false);
   const [showExplain, setShowExplain] = useState(false);
@@ -109,6 +110,54 @@ export function ScreenerView({ savedTickers, onToggleSave, onSelectTicker, focus
       if (c.type === "num2") return { key: c.key, label: c.label, type: "number", align: "right", render: (r) => fmtNum(r[c.key], 2) };
       if (c.type === "num3") return { key: c.key, label: c.label, type: "number", align: "right", render: (r) => fmtNum(r[c.key], 3) };
       if (c.type === "vol") return { key: c.key, label: c.label, type: "number", align: "right", render: (r) => fmtVolCompact(r[c.key]) };
+      if (c.type === "gates") {
+        return {
+          key: "gates_sort_score",
+          label: c.label,
+          type: "number",
+          align: "left",
+          render: (r) => {
+            const det: { id: string; label: string; status: string; detail: string }[] = r.gates_detail || [];
+            const tip = det.map((g) => `${g.status === "pass" ? "✓" : g.status === "fail" ? "✗" : "⏸"} ${g.label}: ${g.detail}`).join(" | ");
+            return (
+              <span
+                className="tabular"
+                title={tip}
+                style={{ display: "inline-flex", alignItems: "center", gap: 6, whiteSpace: "nowrap" }}
+              >
+                <span style={{ display: "inline-flex", gap: 3 }} aria-hidden="true">
+                  {det.map((g) => {
+                    const col =
+                      g.status === "pass"
+                        ? "var(--positive)"
+                        : g.status === "fail"
+                        ? "var(--negative)"
+                        : "var(--warning)";
+                    const filled = g.status === "pass";
+                    return (
+                      <span
+                        key={g.id}
+                        style={{
+                          width: 7,
+                          height: 7,
+                          borderRadius: "50%",
+                          display: "inline-block",
+                          background: filled ? col : "transparent",
+                          border: `1.5px solid ${col}`,
+                          opacity: g.status === "na" ? 0.45 : 1,
+                        }}
+                      />
+                    );
+                  })}
+                </span>
+                <span style={{ fontSize: 12, fontWeight: 500 }}>
+                  {r.gates_passed ?? 0}/5
+                </span>
+              </span>
+            );
+          },
+        };
+      }
       if (c.type === "badge") {
         return {
           key: c.key,
@@ -153,8 +202,9 @@ export function ScreenerView({ savedTickers, onToggleSave, onSelectTicker, focus
         <div>
           <h1 className="page-title">AI Screener</h1>
           <p className="page-desc">
-            Describe a setup in plain English. Shortcut <kbd className="kbd-hint">Shift + A</kbd>
+            Describe a setup in plain English or step through the 2-stage funnel. Shortcut <kbd className="kbd-hint">Shift + A</kbd>
             {result?.as_of ? ` · ${result.universe_scanned} US stocks as of ${result.as_of}` : ""}
+            {result?.market_session ? ` · ${result.market_session.et_time} (${result.market_session.session}) · ${result.market_session.local_time}` : ""}
           </p>
         </div>
         {result?.mapped && (
@@ -171,9 +221,49 @@ export function ScreenerView({ savedTickers, onToggleSave, onSelectTicker, focus
       </div>
 
       <section className="ws-section">
+        <div
+          style={{ display: "flex", alignItems: "center", justifyContent: "space-between", flexWrap: "wrap", gap: 10, marginBottom: 10 }}
+        >
+          <div className="mode-switch" role="group" aria-label="Screener funnel stage">
+            <button
+              type="button"
+              aria-pressed={funnelStage === "all"}
+              onClick={() => setFunnelStage("all")}
+            >
+              All Presets
+            </button>
+            <button
+              type="button"
+              aria-pressed={funnelStage === "scanner_a"}
+              onClick={() => {
+                setFunnelStage("scanner_a");
+                runScan("scanner a stocks in play", false);
+              }}
+            >
+              1 · Stocks in Play (Scanner A)
+            </button>
+            <button
+              type="button"
+              aria-pressed={funnelStage === "scanner_b"}
+              onClick={() => {
+                setFunnelStage("scanner_b");
+                runScan("scanner b 5-gate trend join", false);
+              }}
+            >
+              2 · 5-Gate Trend Join (Scanner B)
+            </button>
+          </div>
+          {funnelStage === "scanner_b" && result?.market_session && !result.market_session.is_after_10am_window && (
+            <span className="az-meta">
+              Time gate on standby ({result.market_session.session}) · Active window 10:00–15:30 ET (22:00–03:30 ICT)
+            </span>
+          )}
+        </div>
+
         <form
           onSubmit={(e) => {
             e.preventDefault();
+            setFunnelStage("all");
             runScan(prompt, false);
           }}
           className="screener-input-bar"
@@ -197,14 +287,25 @@ export function ScreenerView({ savedTickers, onToggleSave, onSelectTicker, focus
           </button>
         </form>
 
-        <div className="screener-templates">
-          {matchingTemplates.map((t) => (
-            <button key={t.id} type="button" className="screener-tpl-btn" onClick={() => runScan(t.prompt, false)}>
-              <strong style={{ fontSize: 13 }}>{t.title}</strong>
-              <span className="az-meta">{t.description}</span>
-            </button>
-          ))}
-        </div>
+        {funnelStage === "all" && (
+          <div className="screener-templates">
+            {matchingTemplates.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                className="screener-tpl-btn"
+                onClick={() => {
+                  if (t.id === "scanner_a_in_play") setFunnelStage("scanner_a");
+                  else if (t.id === "scanner_b_trend_join") setFunnelStage("scanner_b");
+                  runScan(t.prompt, false);
+                }}
+              >
+                <strong style={{ fontSize: 13 }}>{t.title}</strong>
+                <span className="az-meta">{t.description}</span>
+              </button>
+            ))}
+          </div>
+        )}
       </section>
 
       {error && <div className="banner banner-warning">{error}</div>}

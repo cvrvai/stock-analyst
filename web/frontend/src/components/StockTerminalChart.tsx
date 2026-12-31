@@ -114,6 +114,8 @@ interface Props {
   lockedEvidenceId?: string | null;
   activeScenario?: ScenarioKey | null;
   chartHeight?: number;
+  includeExtended?: boolean;
+  onToggleExtended?: (next: boolean) => void;
   strategyMode?: StrategyAutomationMode;
   onStrategyModeChange?: (mode: StrategyAutomationMode) => void;
   onAnnotationClick?: (evidenceId: string) => void;
@@ -395,6 +397,8 @@ export function StockTerminalChart({
   lockedEvidenceId = null,
   activeScenario = null,
   chartHeight,
+  includeExtended = false,
+  onToggleExtended,
   strategyMode: controlledStrategyMode,
   onStrategyModeChange,
   onAnnotationClick,
@@ -1824,18 +1828,29 @@ export function StockTerminalChart({
     if (!cs) return;
     for (const pl of pdhLinesRef.current) cs.removePriceLine(pl);
     pdhLinesRef.current = [];
-    if (!showPdhPdl || !stock.structure) return;
-    if (stock.structure.pdh !== null) {
-      pdhLinesRef.current.push(
-        cs.createPriceLine({ price: stock.structure.pdh, color: "#94A3B8", lineWidth: 1, lineStyle: LineStyle.Dotted, axisLabelVisible: true, title: "PDH" })
-      );
+    if (!showPdhPdl) return;
+    const sl = stock.session_levels;
+    const st = stock.structure;
+    const specs: [number | null | undefined, string, string][] = [
+      [sl?.pdh ?? st?.pdh, "#94A3B8", "PDH"],
+      [sl?.pdl ?? st?.pdl, "#64748B", "PDL"],
+      [sl?.pmh ?? st?.pmh, "#06B6D4", "PMH"],
+      [sl?.hod ?? st?.hod, UP_COLOR, "HOD"],
+      [sl?.sma_200_daily ?? st?.sma_200_daily, "#3B82F6", "200D SMA"],
+    ];
+    const usedPrices: number[] = [];
+    for (const [price, color, title] of specs) {
+      if (price !== null && price !== undefined && Number.isFinite(price)) {
+        if (usedPrices.some((p) => Math.abs(p - price) / Math.max(1e-6, price) < 0.002)) {
+          continue;
+        }
+        usedPrices.push(price);
+        pdhLinesRef.current.push(
+          cs.createPriceLine({ price, color, lineWidth: 1, lineStyle: LineStyle.Dotted, axisLabelVisible: true, title })
+        );
+      }
     }
-    if (stock.structure.pdl !== null) {
-      pdhLinesRef.current.push(
-        cs.createPriceLine({ price: stock.structure.pdl, color: "#94A3B8", lineWidth: 1, lineStyle: LineStyle.Dotted, axisLabelVisible: true, title: "PDL" })
-      );
-    }
-  }, [showPdhPdl, stock.structure]);
+  }, [showPdhPdl, stock.structure, stock.session_levels]);
 
   // Sync Setup Box axis-only colored price tags & expand right breathing room when visible
   useEffect(() => {
@@ -2431,6 +2446,18 @@ export function StockTerminalChart({
               </div>
             )}
           </div>
+          {INTRADAY_TFS.has(timeframe) && timeframe !== "4H" && onToggleExtended && (
+            <button
+              type="button"
+              className="tv-tf-btn mono"
+              aria-pressed={includeExtended}
+              title="Toggle Extended Hours (04:00–20:00 ET premarket & after-hours candles). PMH is always calculated in background."
+              onClick={() => onToggleExtended(!includeExtended)}
+              style={{ marginLeft: 4 }}
+            >
+              Ext
+            </button>
+          )}
         </div>
 
         {/* CENTER: Indicators, Drawings, Analysis Overlays */}
@@ -2558,7 +2585,7 @@ export function StockTerminalChart({
                             setShowPdhPdl(e.target.checked);
                           }}
                         />
-                        <span>Prev Day H/L</span>
+                        <span>Session Levels (PDH/PMH/HOD)</span>
                       </label>
                       <label className="tv-ind-item">
                         <input
@@ -2778,6 +2805,17 @@ export function StockTerminalChart({
                     {stratAuto?.reason || "Selects the strongest Tier 1/2 playbook automatically (excludes Tier 3 visual-only tools)"}
                   </span>
                 </button>
+                <label className="tv-ind-item">
+                  <input
+                    type="checkbox"
+                    checked={showPdhPdl}
+                    onChange={(e) => {
+                      if (isSimple && e.target.checked) setChartMode("advanced");
+                      setShowPdhPdl(e.target.checked);
+                    }}
+                  />
+                  <span>Session Levels (PDH/PMH/HOD)</span>
+                </label>
                 <div className="tv-menu-sep" />
                 {(stratAuto?.playbooks || []).map((pb) => {
                   const isActive = strategyMode === pb.key;
@@ -2826,6 +2864,17 @@ export function StockTerminalChart({
                     </button>
                   );
                 })}
+                <label className="tv-ind-item">
+                  <input
+                    type="checkbox"
+                    checked={showPdhPdl}
+                    onChange={(e) => {
+                      if (isSimple && e.target.checked) setChartMode("advanced");
+                      setShowPdhPdl(e.target.checked);
+                    }}
+                  />
+                  <span>Session Levels (PDH/PMH/HOD)</span>
+                </label>
                 <div className="tv-menu-sep" />
                 <button
                   type="button"
@@ -2893,6 +2942,17 @@ export function StockTerminalChart({
                     onChange={(e) => setShowCandlePatterns(e.target.checked)}
                   />
                   <span>Candlestick Patterns</span>
+                </label>
+                <label className="tv-ind-item">
+                  <input
+                    type="checkbox"
+                    checked={showPdhPdl}
+                    onChange={(e) => {
+                      if (isSimple && e.target.checked) setChartMode("advanced");
+                      setShowPdhPdl(e.target.checked);
+                    }}
+                  />
+                  <span>Session Levels (PDH/PMH/HOD)</span>
                 </label>
                 <div className="tv-menu-sep" />
                 <button
@@ -3199,6 +3259,38 @@ export function StockTerminalChart({
             onPointerDown={handleOverlayPointerDown}
             onPointerMove={handleOverlayPointerMove}
           >
+            {/* Extended-Hours (Premarket / After-Hours) Background Session Shading when Ext is ON */}
+            {includeExtended && stock.ohlcv.is_extended && chartRef.current && (() => {
+              const ts = chartRef.current!.timeScale();
+              const flags = stock.ohlcv.is_extended!;
+              const spans: { start: number; end: number }[] = [];
+              let curStart: number | null = null;
+              for (let i = 0; i < flags.length; i++) {
+                if (flags[i]) {
+                  if (curStart === null) curStart = i;
+                } else if (curStart !== null) {
+                  spans.push({ start: curStart, end: i - 1 });
+                  curStart = null;
+                }
+              }
+              if (curStart !== null) spans.push({ start: curStart, end: flags.length - 1 });
+              if (!spans.length) return null;
+              const fillCol = theme === "dark" ? "rgba(148, 163, 184, 0.055)" : "rgba(100, 116, 139, 0.065)";
+              return (
+                <g className="tv-eth-shading" style={{ pointerEvents: "none" }}>
+                  {spans.map((sp, idx) => {
+                    const x1 = ts.logicalToCoordinate((sp.start - 0.5) as Logical) ?? ts.logicalToCoordinate(sp.start as Logical);
+                    const x2 = ts.logicalToCoordinate((sp.end + 0.5) as Logical) ?? ts.logicalToCoordinate(sp.end as Logical);
+                    if (x1 === null || x2 === null) return null;
+                    const left = Math.max(0, Math.min(x1, x2));
+                    const right = Math.min(plotBounds.width, Math.max(x1, x2));
+                    if (right <= left + 1) return null;
+                    return <rect key={`eth-${idx}`} x={left} y={0} width={right - left} height={plotBounds.height} fill={fillCol} />;
+                  })}
+                </g>
+              );
+            })()}
+
             {/* TradingView-style Setup & Target Box + Structural Supply/Support Zones */}
             {(showSetupBox || showSDZones || activeScenario === "bullish" || activeScenario === "bearish") && (
               <SetupBoxLayer

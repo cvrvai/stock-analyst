@@ -93,7 +93,270 @@ export function buildAnalysisEvidence(
   let seq = 1;
   const nextOrder = () => String(seq++).padStart(2, "0");
 
-  // 01 — Strategy Analysis FIRST (evaluates all 7 evidence-tiered playbooks & auto-applies best Tier 1/2 fit)
+  // =========================================================================
+  // OPTION A — FULL TOP-DOWN PROFESSIONAL ORDER:
+  // 01 First-Look 5-Gate Checklist -> 02 Higher-TF Trend & 200D SMA ->
+  // 03 Key Levels & Structure -> 04 Volume & Money Flow ->
+  // 05 Active Chart Strategy (auto-applied on chart) -> 06+ Momentum / Triggers / Patterns / Gemini
+  // =========================================================================
+
+  // 01 — First-Look 5-Gate Checklist (Humbled Trader Scanner A + Scanner B)
+  const fl = stock.first_look_checklist || v2?.first_look_checklist || null;
+  const sl = stock.session_levels || v2?.session_levels || null;
+  if (fl && fl.gates && fl.gates.length > 0) {
+    const lvls = fl.levels;
+    const sessionLines: { key: string; label: string; price: number; passed?: boolean; color?: string }[] = [];
+    if (lvls.sma_200_daily !== null && Number.isFinite(lvls.sma_200_daily)) {
+      const g2 = fl.gates.find((g) => g.id === "above_200d_sma");
+      sessionLines.push({
+        key: "sma200d",
+        label: `200D SMA ${fmtUsd(lvls.sma_200_daily)}`,
+        price: lvls.sma_200_daily,
+        passed: g2?.passed,
+        color: "#3B82F6",
+      });
+    }
+    if (lvls.pdh !== null && Number.isFinite(lvls.pdh)) {
+      const g3 = fl.gates.find((g) => g.id === "above_pdh");
+      sessionLines.push({
+        key: "pdh",
+        label: `PDH ${fmtUsd(lvls.pdh)}`,
+        price: lvls.pdh,
+        passed: g3?.passed,
+      });
+    }
+    if (lvls.pmh !== null && Number.isFinite(lvls.pmh)) {
+      const g4 = fl.gates.find((g) => g.id === "above_pmh");
+      sessionLines.push({
+        key: "pmh",
+        label: `PMH ${fmtUsd(lvls.pmh)}`,
+        price: lvls.pmh,
+        passed: g4?.passed,
+        color: "#06B6D4",
+      });
+    }
+    if (lvls.hod !== null && Number.isFinite(lvls.hod)) {
+      const g5 = fl.gates.find((g) => g.id === "above_hod");
+      sessionLines.push({
+        key: "hod",
+        label: `HOD ${fmtUsd(lvls.hod)}`,
+        price: lvls.hod,
+        passed: g5?.passed,
+      });
+    }
+
+    const gapStr = fl.scanner_a.gap_pct !== null ? fmtPct(fl.scanner_a.gap_pct, true) : "—";
+    const rvolStr = fl.scanner_a.rvol !== null ? `${fl.scanner_a.rvol.toFixed(2)}x` : "—";
+    const inPlayStr = fl.scanner_a.in_play ? "In Play (Gap >= 3% & RVOL >= 2x)" : `Gap ${gapStr} · Daily RVOL ${rvolStr}`;
+
+    out.push({
+      id: `${symbol}:${timeframe}:first_look_checklist`,
+      orderLabel: nextOrder(),
+      title: `First-look checklist (${fl.passed_count}/${fl.total_gates} gates passed)`,
+      symbol,
+      timeframe,
+      asOf,
+      source: "quantitative",
+      category: "checklist",
+      observation: `${fl.verdict} (${fl.evaluation_mode}). Scanner A context: ${inPlayStr}${fl.scanner_a.catalyst_count > 0 ? ` · ${fl.scanner_a.catalyst_count} recent headline${fl.scanner_a.catalyst_count === 1 ? "" : "s"}` : ""}.`,
+      evidence: fl.gates.map((g) => `${g.short_label}: ${g.value}`).join(" · "),
+      interpretation:
+        fl.price_gates_passed === 4
+          ? "Stock clears the 200D SMA macro trend gate, yesterday's high (PDH), premarket high (PMH), and today's HOD — qualifying for trend-join continuation once inside the 10:00–15:30 ET window."
+          : fl.gates.find((g) => g.id === "above_200d_sma")?.status === "fail"
+          ? "Macro trend gate fails (yesterday's close sits below the 200-day SMA), so trend-following breakout rules filter out long entries until macro structure recovers."
+          : "One or more intraday breakout levels (PDH, PMH, or HOD) remain overhead — wait for confirmed clearance on volume rather than pre-empting the breakout.",
+      invalidation:
+        lvls.pdh !== null
+          ? `For longs, failing back below PDH (${fmtUsd(lvls.pdh)})${lvls.pmh ? ` or PMH (${fmtUsd(lvls.pmh)})` : ""} invalidates intraday breakout momentum.`
+          : undefined,
+      calculation:
+        "Evaluates Humbled Trader's 5 systematic gates: (1) America/New_York 10:00–15:30 ET window, (2) Yesterday Daily Close > Daily 200D SMA, (3) Price > Yesterday True Daily High (PDH), (4) Price > Today's Premarket High (04:00–09:29 ET via extended-hours feed), and (5) Price at or breaking Today's regular-session HOD.",
+      actionLabel: sessionLines.length > 0 ? "Show session levels on chart" : undefined,
+      status: fl.price_gates_passed >= 3 ? "observed" : "conditional",
+      chartAvailable: aligned && sessionLines.length > 0,
+      chartReferences: {
+        sessionLevels: sessionLines,
+        label: `Gates ${fl.passed_count}/5 · PDH ${fmtUsd(lvls.pdh)} · PMH ${fmtUsd(lvls.pmh)}`,
+      },
+      checklistGates: fl.gates,
+    });
+  }
+
+  // 02 — Higher-timeframe trend & Moving Averages (EMA 20 / 50 / 200 + Daily 200D SMA)
+  const e20 = findLastFinite(o.ema_20);
+  const e50 = findLastFinite(o.ema_50);
+  const e200 = findLastFinite(o.ema_200);
+  const dailySma200 = sl?.sma_200_daily ?? stock.sma_info?.sma_200 ?? null;
+  if (e20 && e50 && e200) {
+    const d20 = ((lastClose - e20.val) / e20.val) * 100;
+    const d50 = ((lastClose - e50.val) / e50.val) * 100;
+    const d200 = ((lastClose - e200.val) / e200.val) * 100;
+    const align = stock.ema_info?.alignment || "mixed";
+    const swings = (st?.swings || []).slice(-6).map((sw) => ({
+      idx: sw.idx,
+      price: sw.price,
+      label: sw.label,
+      kind: sw.kind,
+    }));
+    const sameHighs = swings.filter((s) => s.kind === "high");
+    const sameLows = swings.filter((s) => s.kind === "low");
+    const trendPts =
+      align.includes("bear") && sameHighs.length >= 2
+        ? { p1: sameHighs[sameHighs.length - 2], p2: sameHighs[sameHighs.length - 1] }
+        : align.includes("bull") && sameLows.length >= 2
+        ? { p1: sameLows[sameLows.length - 2], p2: sameLows[sameLows.length - 1] }
+        : undefined;
+
+    const sma200Note =
+      dailySma200 !== null && Number.isFinite(dailySma200)
+        ? ` (${lastClose > dailySma200 ? "above" : "below"} 200D SMA ${fmtUsd(dailySma200)})`
+        : "";
+    const obs =
+      align === "bearish_aligned"
+        ? `Trend remains bearish — price trades below declining EMA 20, EMA 50, and EMA 200${sma200Note}.`
+        : align === "bullish_aligned"
+        ? `Trend remains bullish — price holds above aligned EMA 20, EMA 50, and EMA 200${sma200Note}.`
+        : `Moving averages are mixed (${lastClose >= e20.val ? "above" : "below"} EMA 20, ${lastClose >= e200.val ? "above" : "below"} EMA 200)${sma200Note}.`;
+
+    out.push({
+      id: `${symbol}:${timeframe}:ema_trend`,
+      orderLabel: nextOrder(),
+      title: "Higher-timeframe trend & 200D SMA",
+      symbol,
+      timeframe,
+      asOf,
+      source: "quantitative",
+      category: "moving_average",
+      observation: obs,
+      evidence: `EMA 20: ${fmtUsd(e20.val)} (${fmtPct(d20, true)}) · EMA 50: ${fmtUsd(e50.val)} (${fmtPct(d50, true)}) · EMA 200: ${fmtUsd(e200.val)} (${fmtPct(d200, true)})${dailySma200 !== null ? ` · Daily 200D SMA: ${fmtUsd(dailySma200)}` : ""}.`,
+      interpretation:
+        align === "bearish_aligned"
+          ? "Moving-average resistance sits overhead, so rallies into EMA 20/50 historically encounter supply until reclaimed on volume."
+          : align === "bullish_aligned"
+          ? "Aligned rising averages tend to act as dynamic support during controlled pullbacks."
+          : "Conflicting average slopes point to a transition or choppy regime rather than a clean directional trend.",
+      invalidation:
+        align === "bearish_aligned"
+          ? `Reclaiming and holding above EMA 50 (${fmtUsd(e50.val)}) would begin shifting trend structure.`
+          : `Losing EMA 50 (${fmtUsd(e50.val)}) on closing basis would weaken the current trend thesis.`,
+      calculation: "Exponential moving averages computed from Close using periods 20 (yellow), 50 (pink), and 200 (purple), paired with Daily 200D SMA macro reference.",
+      actionLabel: "Show moving averages",
+      status: "interpreted",
+      chartAvailable: aligned,
+      chartReferences: {
+        indicator: "ema",
+        price: e20.val,
+        swingPoints: swings,
+        trendline: trendPts
+          ? {
+              p1: { idx: trendPts.p1.idx, price: trendPts.p1.price },
+              p2: { idx: trendPts.p2.idx, price: trendPts.p2.price },
+            }
+          : undefined,
+        label: `EMA 20 ${fmtUsd(e20.val)} · 50 ${fmtUsd(e50.val)} · 200 ${fmtUsd(e200.val)}`,
+      },
+    });
+  }
+
+  // 03 — Key levels & market structure / Consolidation
+  const immRes = levels?.immediate_resistance ?? st?.immediate_resistance ?? stock.levels.resistance;
+  const immSup = levels?.immediate_support ?? st?.immediate_support ?? stock.levels.support;
+  if (immRes !== null && immSup !== null && immRes > immSup) {
+    const cz = st?.consolidation_zone;
+    const rawStart = cz ? idxFromDate(o.dates, cz.start_date) : null;
+    const startIdx = rawStart !== null ? Math.max(0, rawStart) : Math.max(0, len - 32);
+    const upperTouches = findBoundaryTouches(o.high, o.low, startIdx, lastIdx, immRes, "upper");
+    const lowerTouches = findBoundaryTouches(o.high, o.low, startIdx, lastIdx, immSup, "lower");
+    const widthPct = immSup > 0 ? ((immRes - immSup) / immSup) * 100 : 0;
+    const allTouches = [...upperTouches, ...lowerTouches].sort((a, b) => a - b);
+    const inRange = lastClose >= immSup && lastClose <= immRes;
+    const pdhExtra = sl?.pdh ? ` (PDH ${fmtUsd(sl.pdh)}${sl.pmh ? ` · PMH ${fmtUsd(sl.pmh)}` : ""})` : "";
+
+    out.push({
+      id: `${symbol}:${timeframe}:consolidation`,
+      orderLabel: nextOrder(),
+      title: "Key levels & market structure",
+      symbol,
+      timeframe,
+      asOf,
+      source: "quantitative",
+      category: "consolidation",
+      observation: inRange
+        ? `Price (${fmtUsd(lastClose)}) is trading inside a range between ${fmtUsd(immSup)} support and ${fmtUsd(immRes)} resistance${pdhExtra}.`
+        : `Key structure spans ${fmtUsd(immSup)} support to ${fmtUsd(immRes)} resistance (range width ${widthPct.toFixed(1)}%)${pdhExtra}.`,
+      evidence: `Identified boundaries: ${fmtUsd(immSup)} support (${lowerTouches.length} verified test${lowerTouches.length === 1 ? "" : "s"}) and ${fmtUsd(immRes)} resistance (${upperTouches.length} verified test${upperTouches.length === 1 ? "" : "s"}) over the last ${lastIdx - startIdx + 1} ${timeframe} bars. Structure: ${st?.structure_regime || "Mixed"}.`,
+      interpretation: inRange
+        ? "Price remains bounded by verified supply above and demand below, consistent with undecided direction until a close clears either boundary."
+        : "Price is pressing near or outside a verified structural boundary, warranting close monitoring for follow-through or rejection.",
+      invalidation: `A confirmed ${timeframe} close above ${fmtUsd(immRes)} or below ${fmtUsd(immSup)} would invalidate the current consolidation range.`,
+      calculation: "Boundaries derived from non-repainting backward-confirmed pivot highs/lows. Boundary tests count actual bar highs/lows within ±1.2%, spaced ≥3 bars apart.",
+      actionLabel: "Show consolidation zone",
+      status: "observed",
+      chartAvailable: aligned,
+      chartReferences: {
+        startIdx,
+        endIdx: lastIdx,
+        startTime: o.timestamps?.[startIdx],
+        endTime: o.timestamps?.[lastIdx],
+        upperPrice: immRes,
+        lowerPrice: immSup,
+        candleIndices: allTouches,
+        label: `Range ${fmtUsd(immSup)}–${fmtUsd(immRes)} (${widthPct.toFixed(1)}%)`,
+      },
+    });
+  }
+
+  // 04 — Volume & money flow (RVOL + MFI 14 + Vol Z-Score)
+  const vol = findLastFinite(o.volume);
+  const avgVol = findLastFinite(o.avg_vol_20);
+  const rvol = findLastFinite(o.rvol_20);
+  const mfiLast = findLastFinite(o.mfi_14);
+  const volZLast = findLastFinite(o.vol_zscore_20);
+  if (vol && avgVol && rvol) {
+    const startIdx = Math.max(0, lastIdx - 19);
+    const volText =
+      rvol.val >= 1.5
+        ? `elevated participation (${rvol.val.toFixed(2)}x average)`
+        : rvol.val < 0.85
+        ? `below-average participation (${rvol.val.toFixed(2)}x average)`
+        : `normal participation (${rvol.val.toFixed(2)}x average)`;
+    const mfiNote = mfiLast
+      ? `, while volume-weighted MFI(14) is ${mfiLast.val.toFixed(1)} (${mfiLast.val >= 52 ? "net inflow" : mfiLast.val <= 48 ? "net outflow" : "neutral flow"})`
+      : "";
+    const fmtM = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : `${(n / 1e3).toFixed(1)}K`);
+
+    out.push({
+      id: `${symbol}:${timeframe}:volume`,
+      orderLabel: nextOrder(),
+      title: "Volume & money flow",
+      symbol,
+      timeframe,
+      asOf,
+      source: "quantitative",
+      category: "volume",
+      observation: `Trading volume shows ${volText}${mfiNote}.`,
+      evidence: `Latest bar volume ${fmtM(vol.val)} vs 20-bar average ${fmtM(avgVol.val)} (${rvol.val.toFixed(2)}x RVOL${volZLast ? ` · Vol Z ${volZLast.val >= 0 ? "+" : ""}${volZLast.val.toFixed(2)}` : ""}${mfiLast ? ` · MFI(14) ${mfiLast.val.toFixed(1)}` : ""}).`,
+      interpretation:
+        rvol.val >= 1.25
+          ? "Expanded participation lends stronger conviction to directional moves."
+          : "Weak relative volume means pushes or bounces still need RVOL >= 1.2x–2.0x to confirm institutional follow-through.",
+      invalidation: "An expansion to RVOL ≥ 1.20x accompanying a range break would change the participation picture.",
+      calculation: "RVOL = latest bar volume ÷ 20-bar prior SMA; MFI(14) = typical-price volume-weighted momentum; Vol Z = prior-window causal Z-score.",
+      actionLabel: "Inspect volume",
+      status: "observed",
+      chartAvailable: aligned,
+      chartReferences: {
+        indicator: "volume",
+        startIdx,
+        endIdx: lastIdx,
+        candleIndices: [lastIdx],
+        label: `RVOL ${rvol.val.toFixed(2)}x${mfiLast ? ` · MFI ${mfiLast.val.toFixed(1)}` : ""}`,
+      },
+    });
+  }
+
+  // 05 — Active Chart Strategy (auto-applied on chart above + inline playbook switcher)
   const sa = stock.strategy_automation || v2?.strategy_automation || null;
   if (sa && sa.playbooks && sa.playbooks.length > 0) {
     const sorted = [...sa.playbooks].sort(
@@ -117,18 +380,18 @@ export function buildAnalysisEvidence(
     out.push({
       id: `${symbol}:${timeframe}:strategy_first`,
       orderLabel: nextOrder(),
-      title: `Strategy analysis: ${best.name}`,
+      title: `Active chart strategy: ${best.name}`,
       symbol,
       timeframe,
       asOf,
       source: "quantitative",
       category: "strategy",
-      observation: `${best.name} (${best.tier_label || "Tier 2"}) ranks #1 among auto-eligible playbooks (${best.match_score}/100 · ${best.bias}) driven by ${topSignals}.${orthNote}${obsSecond} Tier 3 visual-only tools are excluded from auto-selection.`,
+      observation: `${best.name} (${best.tier_label || "Tier 2"}) ranks #1 among auto-eligible playbooks (${best.match_score}/100 · ${best.bias}) driven by ${topSignals}.${orthNote}${obsSecond} Weigh this setup against the 5-gate checklist (Row 01) and macro trend (Row 02).`,
       evidence: sorted
         .slice(0, 5)
         .map((p) => `[T${p.evidence_tier ?? 2}] ${p.name} ${p.match_score}/100 (${p.signal_count} sig)`)
         .join(" · "),
-      interpretation: `Automatically displays: ${best.layers.join(", ")} (exit model: ${best.exit_style || "Structure"}). Select any strategy chip below to switch overlays; Tier 3 playbooks are manual/visual-only with OHLC execution.`,
+      interpretation: `Automatically displayed on chart: ${best.layers.join(", ")} (exit model: ${best.exit_style || "Structure"}). Select any strategy chip below to switch overlays; Tier 3 playbooks are manual/visual-only with OHLC execution.`,
       invalidation:
         invLevel !== null && invLevel !== undefined
           ? `A confirmed ${timeframe} close ${best.bias === "Bearish" ? "above" : "below"} ${fmtUsd(invLevel)} shifts the active bias.`
@@ -147,125 +410,7 @@ export function buildAnalysisEvidence(
     });
   }
 
-  // 02 — Market structure / Consolidation
-  const immRes = levels?.immediate_resistance ?? st?.immediate_resistance ?? stock.levels.resistance;
-  const immSup = levels?.immediate_support ?? st?.immediate_support ?? stock.levels.support;
-  if (immRes !== null && immSup !== null && immRes > immSup) {
-    const cz = st?.consolidation_zone;
-    const rawStart = cz ? idxFromDate(o.dates, cz.start_date) : null;
-    const startIdx = rawStart !== null ? Math.max(0, rawStart) : Math.max(0, len - 32);
-    const upperTouches = findBoundaryTouches(o.high, o.low, startIdx, lastIdx, immRes, "upper");
-    const lowerTouches = findBoundaryTouches(o.high, o.low, startIdx, lastIdx, immSup, "lower");
-    const widthPct = immSup > 0 ? ((immRes - immSup) / immSup) * 100 : 0;
-    const allTouches = [...upperTouches, ...lowerTouches].sort((a, b) => a - b);
-    const inRange = lastClose >= immSup && lastClose <= immRes;
-
-    out.push({
-      id: `${symbol}:${timeframe}:consolidation`,
-      orderLabel: nextOrder(),
-      title: "Market structure",
-      symbol,
-      timeframe,
-      asOf,
-      source: "quantitative",
-      category: "consolidation",
-      observation: inRange
-        ? `Price (${fmtUsd(lastClose)}) is trading inside a range between ${fmtUsd(immSup)} and ${fmtUsd(immRes)}.`
-        : `Key structure spans ${fmtUsd(immSup)} support to ${fmtUsd(immRes)} resistance (range width ${widthPct.toFixed(1)}%).`,
-      evidence: `Identified boundaries: ${fmtUsd(immSup)} support (${lowerTouches.length} verified test${lowerTouches.length === 1 ? "" : "s"}) and ${fmtUsd(immRes)} resistance (${upperTouches.length} verified test${upperTouches.length === 1 ? "" : "s"}) over the last ${lastIdx - startIdx + 1} ${timeframe} bars. Range width: ${widthPct.toFixed(1)}%.`,
-      interpretation: inRange
-        ? "Price remains bounded by verified supply above and demand below, consistent with undecided direction until a close clears either boundary."
-        : "Price is pressing near or outside a verified structural boundary, warranting close monitoring for follow-through or rejection.",
-      invalidation: `A confirmed ${timeframe} close above ${fmtUsd(immRes)} or below ${fmtUsd(immSup)} would invalidate the current consolidation range.`,
-      calculation: "Boundaries derived from non-repainting backward-confirmed pivot highs/lows. Boundary tests count actual bar highs/lows within ±1.2%, spaced ≥3 bars apart.",
-      actionLabel: "Show consolidation zone",
-      status: "observed",
-      chartAvailable: aligned,
-      chartReferences: {
-        startIdx,
-        endIdx: lastIdx,
-        startTime: o.timestamps?.[startIdx],
-        endTime: o.timestamps?.[lastIdx],
-        upperPrice: immRes,
-        lowerPrice: immSup,
-        candleIndices: allTouches,
-        label: `Range ${fmtUsd(immSup)}–${fmtUsd(immRes)} (${widthPct.toFixed(1)}%)`,
-      },
-    });
-  }
-
-  // 02 — Trend direction & Moving Averages (EMA 20 / 50 / 200)
-  const e20 = findLastFinite(o.ema_20);
-  const e50 = findLastFinite(o.ema_50);
-  const e200 = findLastFinite(o.ema_200);
-  if (e20 && e50 && e200) {
-    const d20 = ((lastClose - e20.val) / e20.val) * 100;
-    const d50 = ((lastClose - e50.val) / e50.val) * 100;
-    const d200 = ((lastClose - e200.val) / e200.val) * 100;
-    const align = stock.ema_info?.alignment || "mixed";
-    const swings = (st?.swings || []).slice(-6).map((sw) => ({
-      idx: sw.idx,
-      price: sw.price,
-      label: sw.label,
-      kind: sw.kind,
-    }));
-    const sameHighs = swings.filter((s) => s.kind === "high");
-    const sameLows = swings.filter((s) => s.kind === "low");
-    const trendPts =
-      align.includes("bear") && sameHighs.length >= 2
-        ? { p1: sameHighs[sameHighs.length - 2], p2: sameHighs[sameHighs.length - 1] }
-        : align.includes("bull") && sameLows.length >= 2
-        ? { p1: sameLows[sameLows.length - 2], p2: sameLows[sameLows.length - 1] }
-        : undefined;
-
-    const obs =
-      align === "bearish_aligned"
-        ? "Trend remains bearish — price trades below declining EMA 20, EMA 50, and EMA 200."
-        : align === "bullish_aligned"
-        ? "Trend remains bullish — price holds above aligned EMA 20, EMA 50, and EMA 200."
-        : `Moving averages are mixed (${lastClose >= e20.val ? "above" : "below"} EMA 20, ${lastClose >= e200.val ? "above" : "below"} EMA 200).`;
-
-    out.push({
-      id: `${symbol}:${timeframe}:ema_trend`,
-      orderLabel: nextOrder(),
-      title: "Trend direction & moving averages",
-      symbol,
-      timeframe,
-      asOf,
-      source: "quantitative",
-      category: "moving_average",
-      observation: obs,
-      evidence: `EMA 20: ${fmtUsd(e20.val)} (${fmtPct(d20, true)}) · EMA 50: ${fmtUsd(e50.val)} (${fmtPct(d50, true)}) · EMA 200: ${fmtUsd(e200.val)} (${fmtPct(d200, true)}). Verified structure: ${st?.structure_regime || "N/A"}.`,
-      interpretation:
-        align === "bearish_aligned"
-          ? "Moving-average resistance sits overhead, so rallies into EMA 20/50 historically encounter supply until reclaimed on volume."
-          : align === "bullish_aligned"
-          ? "Aligned rising averages tend to act as dynamic support during controlled pullbacks."
-          : "Conflicting average slopes point to a transition or choppy regime rather than a clean directional trend.",
-      invalidation:
-        align === "bearish_aligned"
-          ? `Reclaiming and holding above EMA 50 (${fmtUsd(e50.val)}) would begin shifting trend structure.`
-          : `Losing EMA 50 (${fmtUsd(e50.val)}) on closing basis would weaken the current trend thesis.`,
-      calculation: "Exponential moving averages computed from Close using periods 20 (yellow), 50 (pink), and 200 (purple), paired with verified backward-confirmed swing highs/lows.",
-      actionLabel: "Show moving averages",
-      status: "interpreted",
-      chartAvailable: aligned,
-      chartReferences: {
-        indicator: "ema",
-        price: e20.val,
-        swingPoints: swings,
-        trendline: trendPts
-          ? {
-              p1: { idx: trendPts.p1.idx, price: trendPts.p1.price },
-              p2: { idx: trendPts.p2.idx, price: trendPts.p2.price },
-            }
-          : undefined,
-        label: `EMA 20 ${fmtUsd(e20.val)} · 50 ${fmtUsd(e50.val)} · 200 ${fmtUsd(e200.val)}`,
-      },
-    });
-  }
-
-  // 03 — Momentum: RSI (14)
+  // 06 — Momentum: RSI (14)
   const rsi = findLastFinite(o.rsi_14);
   if (rsi) {
     const zone =
@@ -307,50 +452,6 @@ export function buildAnalysisEvidence(
         candleIndices: [rsi.idx],
         candleTimes: o.timestamps?.[rsi.idx] ? [o.timestamps[rsi.idx]] : undefined,
         label: `RSI(14) ${rsi.val.toFixed(1)}`,
-      },
-    });
-  }
-
-  // 04 — Volume & participation
-  const vol = findLastFinite(o.volume);
-  const avgVol = findLastFinite(o.avg_vol_20);
-  const rvol = findLastFinite(o.rvol_20);
-  if (vol && avgVol && rvol) {
-    const startIdx = Math.max(0, lastIdx - 19);
-    const volText =
-      rvol.val >= 1.5
-        ? `elevated participation (${rvol.val.toFixed(2)}x average)`
-        : rvol.val < 0.85
-        ? `below-average participation (${rvol.val.toFixed(2)}x average)`
-        : `normal participation (${rvol.val.toFixed(2)}x average)`;
-    const fmtM = (n: number) => (n >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : `${(n / 1e3).toFixed(1)}K`);
-
-    out.push({
-      id: `${symbol}:${timeframe}:volume`,
-      orderLabel: nextOrder(),
-      title: "Volume participation",
-      symbol,
-      timeframe,
-      asOf,
-      source: "quantitative",
-      category: "volume",
-      observation: `Trading volume shows ${volText}.`,
-      evidence: `Latest bar volume ${fmtM(vol.val)} vs 20-bar average ${fmtM(avgVol.val)} (${rvol.val.toFixed(2)}x RVOL). Window compared: ${o.dates[startIdx]?.slice(0, 10) || "—"} to ${o.dates[lastIdx]?.slice(0, 10) || asOf}.`,
-      interpretation:
-        rvol.val >= 1.25
-          ? "Expanded participation lends stronger conviction to directional moves."
-          : "Weak relative volume means intraday pushes or bounces lack broad institutional conviction.",
-      invalidation: "An expansion to RVOL ≥ 1.20x accompanying a range break would change the participation picture.",
-      calculation: "RVOL = latest bar volume ÷ simple moving average of the preceding 20 bars' volume.",
-      actionLabel: "Inspect volume",
-      status: "observed",
-      chartAvailable: aligned,
-      chartReferences: {
-        indicator: "volume",
-        startIdx,
-        endIdx: lastIdx,
-        candleIndices: [lastIdx],
-        label: `RVOL ${rvol.val.toFixed(2)}x (20-bar avg)`,
       },
     });
   }

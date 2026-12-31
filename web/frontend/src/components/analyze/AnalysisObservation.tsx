@@ -15,6 +15,7 @@ interface Props {
 }
 
 function sourceTag(item: AnalysisEvidence): { label: string; cls: string } {
+  if (item.category === "checklist") return { label: "Checklist gate", cls: "is-conditional" };
   if (item.category === "strategy") return { label: "Auto strategy", cls: "is-gemini" };
   if (item.source === "gemini") return { label: "Gemini interpretation", cls: "is-gemini" };
   if (item.status === "observed") return { label: "Measured data", cls: "is-observed" };
@@ -36,6 +37,7 @@ export const AnalysisObservation = forwardRef<HTMLDivElement, Props>(function An
       ref={ref}
       id={`obs-${item.id}`}
       className={`ia-row${isHovered ? " is-hovered" : ""}${isLocked ? " is-locked" : ""}`}
+      style={{ scrollMarginTop: 24 }}
       onMouseEnter={() => {
         if (item.chartAvailable && !isStrategyRow) onHover(item.id);
       }}
@@ -77,6 +79,47 @@ export const AnalysisObservation = forwardRef<HTMLDivElement, Props>(function An
         </div>
 
         <p className="ia-row-obs">{item.observation}</p>
+
+        {item.category === "checklist" && item.checklistGates && item.checklistGates.length > 0 && (
+          <div
+            style={{ display: "flex", flexWrap: "wrap", gap: 6, marginTop: 2, marginBottom: 4 }}
+            role="list"
+            aria-label="5-gate first-look checklist"
+          >
+            {item.checklistGates.map((g) => {
+              const icon = g.status === "pass" ? "✓" : g.status === "fail" ? "✗" : g.status === "na" ? "—" : "⏸";
+              const col =
+                g.status === "pass"
+                  ? "var(--positive)"
+                  : g.status === "fail"
+                  ? "var(--negative)"
+                  : "var(--text-secondary)";
+              return (
+                <span
+                  key={g.id}
+                  role="listitem"
+                  className="tabular"
+                  title={`${g.rule}: ${g.value}`}
+                  style={{
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: 4,
+                    fontSize: 11.5,
+                    fontWeight: 500,
+                    padding: "2px 7px",
+                    borderRadius: 4,
+                    border: "1px solid var(--divider)",
+                    background: "var(--bg-elevated)",
+                    color: col,
+                  }}
+                >
+                  <span aria-hidden="true">{icon}</span>
+                  <span>{g.short_label}</span>
+                </span>
+              );
+            })}
+          </div>
+        )}
 
         {isStrategyRow && onSelectStrategyMode && (
           <div

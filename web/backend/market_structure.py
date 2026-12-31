@@ -62,6 +62,183 @@ def get_market_session_status(now_utc: datetime | None = None) -> dict[str, str]
         "et_time": et.strftime("%Y-%m-%d %H:%M ET"),
         "local_time": kh.strftime("%Y-%m-%d %H:%M ICT"),
         "timezone": "Asia/Phnom_Penh",
+        "is_after_10am_window": bool(wd < 5 and (10 * 60 <= mins < 15 * 60 + 30)),
+        "is_opening_chop": bool(wd < 5 and (9 * 60 + 30 <= mins < 10 * 60)),
+        "is_regular_hours": bool(wd < 5 and (9 * 60 + 30 <= mins < 16 * 60)),
+    }
+
+
+def compute_first_look_checklist(
+    current_price: float | None,
+    session_levels: dict[str, Any] | None,
+    catalyst_count: int = 0,
+    now_utc: datetime | None = None,
+) -> dict[str, Any]:
+    """Evaluate Humbled Trader's 5-Gate First-Look Checklist + Scanner A 'In Play' context.
+
+    Gates:
+      1. Strategy runs after 10:00 AM ET (10:00–15:30 ET active window; honest Standby when closed)
+      2. Yesterday's close > 200D SMA (Macro institutional uptrend gate)
+      3. Price > yesterday's daily high (PDH)
+      4. Price > today's premarket high (PMH, from extended-hours 04:00–09:29 ET)
+      5. Price >= today's HOD (at or breaking intraday High of Day)
+    """
+    now = now_utc or datetime.now(ET_TZ)
+    et = now.astimezone(ET_TZ)
+    kh = now.astimezone(KH_TZ)
+    wd = et.weekday()
+    mins = et.hour * 60 + et.minute
+    sl = session_levels or {}
+
+    px = float(current_price) if (current_price is not None and np.isfinite(current_price)) else None
+    prev_close = sl.get("prev_day_close")
+    sma_200 = sl.get("sma_200_daily")
+    pdh = sl.get("pdh")
+    pdl = sl.get("pdl")
+    pmh = sl.get("pmh")
+    hod = sl.get("hod")
+    prior_hod = sl.get("prior_hod")
+    gap_pct = sl.get("gap_pct")
+    rvol = sl.get("rvol_daily")
+
+    # Gate 1: Time window (10:00 AM – 3:30 PM ET)
+    if wd < 5 and (10 * 60 <= mins < 15 * 60 + 30):
+        g1_status = "pass"
+        g1_val = f"{et.strftime('%H:%M')} ET (Active 10:00–15:30 ET)"
+    elif wd < 5 and (9 * 60 + 30 <= mins < 10 * 60):
+        g1_status = "wait"
+        g1_val = f"{et.strftime('%H:%M')} ET (9:30–10:00 open chop — wait)"
+    else:
+        g1_status = "standby"
+        g1_val = f"Standby · {et.strftime('%H:%M')} ET / {kh.strftime('%H:%M')} ICT (Window 10:00–15:30 ET)"
+
+    # Gate 2: Yesterday's close > 200D SMA
+    if prev_close is not None and sma_200 is not None:
+        g2_ok = float(prev_close) > float(sma_200)
+        g2_status = "pass" if g2_ok else "fail"
+        g2_val = f"${float(prev_close):.2f} {'>' if g2_ok else '<='} ${float(sma_200):.2f}"
+    else:
+        g2_status = "na"
+        g2_val = "200D SMA unavailable"
+
+    # Gate 3: Price > Yesterday's Daily High (PDH)
+    if px is not None and pdh is not None:
+        g3_ok = px > float(pdh)
+        g3_status = "pass" if g3_ok else "fail"
+        g3_val = f"${px:.2f} {'>' if g3_ok else '<='} PDH ${float(pdh):.2f}"
+    else:
+        g3_status = "na"
+        g3_val = "PDH unavailable"
+
+    # Gate 4: Price > Today's Premarket High (PMH)
+    if px is not None and pmh is not None:
+        g4_ok = px > float(pmh)
+        g4_status = "pass" if g4_ok else "fail"
+        g4_val = f"${px:.2f} {'>' if g4_ok else '<='} PMH ${float(pmh):.2f}"
+    else:
+        g4_status = "na"
+        g4_val = "No premarket high recorded"
+
+    # Gate 5: Price >= Today's HOD (breaking prior intraday HOD or within 0.15% of session peak)
+    if px is not None and hod is not None and float(hod) > 0:
+        ref_hod = float(prior_hod) if (prior_hod is not None and float(prior_hod) > 0) else float(hod)
+        g5_ok = (px > ref_hod) or (px >= float(hod) * 0.9985)
+        g5_status = "pass" if g5_ok else "fail"
+        dist_hod = ((px - float(hod)) / float(hod)) * 100.0
+        g5_val = f"${px:.2f} vs HOD ${float(hod):.2f} ({dist_hod:+.2f}%)"
+    else:
+        g5_status = "na"
+        g5_val = "HOD unavailable"
+
+    gates = [
+        {
+            "id": "after_10am_et",
+            "short_label": "After 10 AM ET",
+            "rule": "Strategy runs 10:00–15:30 ET",
+            "status": g1_status,
+            "passed": g1_status == "pass",
+            "value": g1_val,
+        },
+        {
+            "id": "above_200d_sma",
+            "short_label": "> 200D SMA",
+            "rule": "Yesterday's close > 200D SMA",
+            "status": g2_status,
+            "passed": g2_status == "pass",
+            "value": g2_val,
+            "level": sma_200,
+        },
+        {
+            "id": "above_pdh",
+            "short_label": f"> PDH {f'${float(pdh):.2f}' if pdh is not None else ''}".strip(),
+            "rule": "Price > yesterday's daily high",
+            "status": g3_status,
+            "passed": g3_status == "pass",
+            "value": g3_val,
+            "level": pdh,
+        },
+        {
+            "id": "above_pmh",
+            "short_label": f"> PMH {f'${float(pmh):.2f}' if pmh is not None else '(N/A)'}".strip(),
+            "rule": "Price > today's premarket high",
+            "status": g4_status,
+            "passed": g4_status == "pass",
+            "value": g4_val,
+            "level": pmh,
+        },
+        {
+            "id": "above_hod",
+            "short_label": f">= HOD {f'${float(hod):.2f}' if hod is not None else ''}".strip(),
+            "rule": "Price at or breaking today's HOD",
+            "status": g5_status,
+            "passed": g5_status == "pass",
+            "value": g5_val,
+            "level": hod,
+        },
+    ]
+
+    passed_count = sum(1 for g in gates if g["passed"])
+    price_gates_passed = sum(1 for g in gates[1:] if g["passed"])
+    is_live_rth = bool(wd < 5 and (9 * 60 + 30 <= mins < 16 * 60))
+    in_play = bool(
+        (gap_pct is not None and abs(float(gap_pct)) >= 3.0)
+        and (rvol is not None and float(rvol) >= 2.0)
+    )
+
+    if price_gates_passed == 4 and g1_status == "pass":
+        verdict = "All 5 Trend-Join Gates Passed"
+    elif price_gates_passed == 4:
+        verdict = "4/4 Price Gates Passed (Awaiting 10:00 AM ET Window)"
+    elif g2_status == "fail":
+        verdict = f"{passed_count}/5 Gates Passed — Fails 200D SMA Macro Trend Gate"
+    else:
+        verdict = f"{passed_count}/5 Gates Passed — Below Intraday Breakout Levels"
+
+    return {
+        "passed_count": passed_count,
+        "price_gates_passed": price_gates_passed,
+        "total_gates": 5,
+        "verdict": verdict,
+        "evaluation_mode": "Live RTH Session" if is_live_rth else "Last Session Replay (Market Closed)",
+        "et_time": et.strftime("%Y-%m-%d %H:%M ET"),
+        "ict_time": kh.strftime("%Y-%m-%d %H:%M ICT"),
+        "scanner_a": {
+            "in_play": in_play,
+            "gap_pct": gap_pct,
+            "rvol": rvol,
+            "catalyst_count": int(catalyst_count),
+        },
+        "levels": {
+            "pdh": pdh,
+            "pdl": pdl,
+            "pmh": pmh,
+            "pml": sl.get("pml"),
+            "hod": hod,
+            "lod": sl.get("lod"),
+            "prev_day_close": prev_close,
+            "sma_200_daily": sma_200,
+        },
+        "gates": gates,
     }
 
 

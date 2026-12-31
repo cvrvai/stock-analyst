@@ -15,14 +15,17 @@ from typing import Any
 import numpy as np
 import pandas as pd
 
+from .market_structure import get_market_session_status
 from .services import (
     KNOWN_COMPANY_NAMES,
     PROJECT_ROOT,
     YFinanceMarketDataProvider,
+    _cache_get,
     _clean_json,
     analyze_ema_conditions,
     analyze_sma_conditions,
     compute_all_indicators,
+    get_daily_and_session_levels,
     get_universe_tickers,
 )
 from .user_store import user_store
@@ -33,6 +36,20 @@ _SNAPSHOT_TTL = 600.0
 
 
 AI_SCREENER_TEMPLATES: list[dict[str, str]] = [
+    {
+        "id": "scanner_a_in_play",
+        "title": "Stage 1 · Stocks in Play (Scanner A)",
+        "prompt": "scanner a stocks in play",
+        "category": "Funnel",
+        "description": "Gappers (|Gap| >= 1.5%) or unusual volume (RVOL >= 1.35x) with liquid avg volume >= 1M.",
+    },
+    {
+        "id": "scanner_b_trend_join",
+        "title": "Stage 2 · 5-Gate Trend Join (Scanner B)",
+        "prompt": "scanner b 5-gate trend join",
+        "category": "Funnel",
+        "description": "Humbled Trader 5-gate checklist: >10 AM ET, Prev Close > 200D SMA, >PDH, >PMH, >=HOD.",
+    },
     {
         "id": "golden_cross",
         "title": "Golden Cross (SMA 50/200)",
@@ -258,12 +275,42 @@ def _compute_row(ticker: str, sector: str, df: pd.DataFrame) -> dict[str, Any] |
         else:
             trend_label = "Neutral"
 
-        return {
+        today_open = round(float(last["Open"]), 2)
+        prev_high = round(float(prev["High"]), 2)
+        prev_low = round(float(prev["Low"]), 2)
+        prev_s200 = (
+            round(float(prev["sma_200"]), 2)
+            if ("sma_200" in ind.columns and pd.notna(prev.get("sma_200")))
+            else s200
+        )
+        hod_d = round(float(last["High"]), 2)
+        gap_pct = round(((today_open - prev_close) / prev_close) * 100.0, 2) if prev_close > 0 else 0.0
+
+        # Pull warm cached extended-hours PMH / HOD & news count when available
+        cached_sess = _cache_get(f"sess_lvls:{ticker}", ttl_seconds=900.0) or {}
+        pmh_val = cached_sess.get("pmh")
+        hod_val = cached_sess.get("hod") if cached_sess.get("hod") is not None else hod_d
+        prior_hod_val = cached_sess.get("prior_hod") if cached_sess.get("prior_hod") is not None else hod_val
+        cached_news = _cache_get(f"news:{ticker}", ttl_seconds=1800.0)
+        catalyst_str = f"{len(cached_news)} headline{'s' if len(cached_news) != 1 else ''}" if isinstance(cached_news, list) and len(cached_news) > 0 else "—"
+
+        row_out = {
             "ticker": ticker,
             "company_name": KNOWN_COMPANY_NAMES.get(ticker, ticker),
             "sector": sector or "Unknown",
             "as_of": pd.Timestamp(ind.index[-1]).strftime("%Y-%m-%d"),
             "close": round(close, 2),
+            "today_open": today_open,
+            "prev_close": round(prev_close, 2),
+            "gap_pct": gap_pct,
+            "pdh": prev_high,
+            "pdl": prev_low,
+            "pmh": pmh_val,
+            "hod": hod_val,
+            "prior_hod": prior_hod_val,
+            "prev_sma_200": prev_s200,
+            "prev_above_sma_200": bool(prev_s200 is not None and prev_close > prev_s200),
+            "catalyst": catalyst_str,
             "chg_1d_pct": round(((close - prev_close) / prev_close) * 100.0, 2) if prev_close > 0 else 0.0,
             "chg_5d_pct": _pct_ago(5),
             "chg_20d_pct": _pct_ago(20),
@@ -307,8 +354,65 @@ def _compute_row(ticker: str, sector: str, df: pd.DataFrame) -> dict[str, Any] |
             "trend_label": trend_label,
             "technical_rating": rating,
         }
+        return _attach_five_gates(row_out)
     except Exception:
         return None
+
+
+def _attach_five_gates(row: dict[str, Any], sess: dict[str, Any] | None = None) -> dict[str, Any]:
+    """Attach Humbled Trader 5-Gate evaluation fields to a screener row."""
+    ms = sess or get_market_session_status()
+    close = row.get("close")
+    prev_c = row.get("prev_close")
+    prev_s200 = row.get("prev_sma_200")
+    pdh = row.get("pdh")
+    pmh = row.get("pmh")
+    hod = row.get("hod")
+    prior_hod = row.get("prior_hod") if row.get("prior_hod") is not None else hod
+
+    if ms.get("is_after_10am_window"):
+        g1 = ("pass", "After 10 AM ET (Active)")
+    elif ms.get("is_opening_chop"):
+        g1 = ("wait", "9:30–10:00 ET opening chop")
+    else:
+        g1 = ("standby", f"Standby ({ms.get('session', 'Closed')})")
+
+    g2_ok = bool(prev_c is not None and prev_s200 is not None and float(prev_c) > float(prev_s200))
+    g2 = ("pass" if g2_ok else "fail", f"Prev Close ${prev_c} vs 200D SMA ${prev_s200}")
+
+    g3_ok = bool(close is not None and pdh is not None and float(close) > float(pdh))
+    g3 = ("pass" if g3_ok else "fail", f"Price ${close} vs PDH ${pdh}")
+
+    if pmh is None:
+        g4_ok = False
+        g4 = ("na", "PMH pending / no premarket prints")
+    else:
+        g4_ok = bool(close is not None and float(close) > float(pmh))
+        g4 = ("pass" if g4_ok else "fail", f"Price ${close} vs PMH ${pmh}")
+
+    if hod is None or not close:
+        g5_ok = False
+        g5 = ("na", "HOD unavailable")
+    else:
+        ref_h = float(prior_hod) if prior_hod else float(hod)
+        g5_ok = (float(close) > ref_h) or (float(close) >= float(hod) * 0.9985)
+        g5 = ("pass" if g5_ok else "fail", f"Price ${close} vs HOD ${hod}")
+
+    detail = [
+        {"id": "after_10am", "label": ">10 AM ET", "status": g1[0], "detail": g1[1]},
+        {"id": "above_200sma", "label": ">200D SMA", "status": g2[0], "detail": g2[1]},
+        {"id": "above_pdh", "label": ">PDH", "status": g3[0], "detail": g3[1]},
+        {"id": "above_pmh", "label": ">PMH", "status": g4[0], "detail": g4[1]},
+        {"id": "above_hod", "label": ">=HOD", "status": g5[0], "detail": g5[1]},
+    ]
+    price_passed = int(g2_ok) + int(g3_ok) + int(g4_ok) + int(g5_ok)
+    total_passed = price_passed + (1 if g1[0] == "pass" else 0)
+    row["gates_detail"] = detail
+    row["price_gates_passed"] = price_passed
+    row["gates_passed"] = total_passed
+    # Sort score prioritizes total_passed, then price_passed, then RVOL
+    row["gates_sort_score"] = round(total_passed * 10.0 + price_passed + min(0.99, float(row.get("rvol_20") or 0.0) / 10.0), 3)
+    return row
 
 
 def get_screener_snapshot(refresh: bool = False) -> tuple[list[dict[str, Any]], str | None]:
@@ -400,6 +504,111 @@ def run_ai_screener(prompt: str, refresh: bool = False) -> dict[str, Any]:
             )
             explanation.append(market_note)
             break
+
+    # Re-evaluate live ET clock gates on cached snapshot rows
+    ms_now = get_market_session_status()
+    rows = [_attach_five_gates(dict(r), sess=ms_now) for r in rows]
+
+    # 0. Two-Stage Funnel Rules (Humbled Trader Scanner A & Scanner B)
+    is_scanner_a = "scanner a" in low or "stocks in play" in low or "in play" in low or "gappers" in low or "gapper" in low or "gap up" in low or "gap down" in low
+    is_scanner_b = "scanner b" in low or "trend join" in low or "5-gate" in low or "5 gate" in low or "humbled trader" in low or "premarket high" in low
+
+    if is_scanner_a:
+        m_gap = re.search(r"gap\s*(?:>|>=|above|over)\s*(\d+(?:\.\d+)?)", low)
+        if m_gap:
+            g_thr = float(m_gap.group(1))
+            applied_filters.append({
+                "id": "gap_gt",
+                "label": f"Gap >= +{g_thr:g}%",
+                "field": "gap_pct",
+                "rule": f"((Open - PrevClose) / PrevClose) >= +{g_thr:g}%",
+                "reason": "Opening gap threshold from prior daily close.",
+            })
+            predicates.append(lambda r, t=g_thr: r.get("gap_pct") is not None and r["gap_pct"] >= t)
+            explanation.append(f"Filtered for stocks gapping up at least +{g_thr:g}% vs prior daily close.")
+        elif "gap down" in low:
+            applied_filters.append({
+                "id": "gap_down",
+                "label": "Gap <= -1.5%",
+                "field": "gap_pct",
+                "rule": "Gap % <= -1.5%",
+                "reason": "Downside opening gap filter.",
+            })
+            predicates.append(lambda r: r.get("gap_pct") is not None and r["gap_pct"] <= -1.5)
+            sort_by, sort_dir = "gap_pct", "ascending"
+            explanation.append("Filtered for stocks gapping down <= -1.5%.")
+        else:
+            applied_filters.append({
+                "id": "stocks_in_play",
+                "label": "In Play (|Gap| >= 1.5% or RVOL >= 1.35x)",
+                "field": "gap_pct",
+                "rule": "|Gap %| >= 1.5% OR RVOL(20) >= 1.35x (Price >= $5, AvgVol >= 1M)",
+                "reason": "Scanner A isolates liquid US stocks moving on gap expansion or unusual volume.",
+            })
+            predicates.append(
+                lambda r: (r.get("close") or 0) >= 5.0
+                and (r.get("avg_vol_20") or 0) >= 1_000_000
+                and (abs(float(r.get("gap_pct") or 0.0)) >= 1.5 or float(r.get("rvol_20") or 0.0) >= 1.35)
+            )
+            explanation.append("Applied Stage 1 Scanner A ('Stocks in Play'): Price >= $5, 20D Avg Volume >= 1M, and |Gap| >= 1.5% or RVOL >= 1.35x.")
+        _add_col(cols, seen_cols, "gap_pct", "Gap %", "pct_signed", "right")
+        _add_col(cols, seen_cols, "rvol_20", "RVOL", "num2", "right")
+        _add_col(cols, seen_cols, "avg_vol_20", "Avg Vol", "vol", "right")
+        _add_col(cols, seen_cols, "gates_passed", "Gates (5)", "gates", "left")
+        _add_col(cols, seen_cols, "pdh", "PDH", "usd", "right")
+        _add_col(cols, seen_cols, "sma_200", "200D SMA", "usd", "right")
+        if sort_by == "technical_rating":
+            sort_by, sort_dir = "rvol_20", "descending"
+
+    if is_scanner_b:
+        # Enrich top macro-uptrend candidates with live/cached prepost=True 15m PMH & HOD
+        macro_cands = [r for r in rows if r.get("prev_above_sma_200")]
+        macro_cands.sort(key=lambda r: (float(r.get("close", 0) > (r.get("pdh") or 1e9)), float(r.get("rvol_20") or 0)), reverse=True)
+        for r in macro_cands[:18]:
+            if r.get("pmh") is None:
+                try:
+                    sl = get_daily_and_session_levels(r["ticker"])
+                    if sl.get("pmh") is not None:
+                        r["pmh"] = sl["pmh"]
+                    if sl.get("hod") is not None:
+                        r["hod"] = sl["hod"]
+                    if sl.get("prior_hod") is not None:
+                        r["prior_hod"] = sl["prior_hod"]
+                    _attach_five_gates(r, sess=ms_now)
+                except Exception:
+                    pass
+
+        applied_filters.append({
+            "id": "ht_macro_200sma",
+            "label": "Prev Close > 200D SMA",
+            "field": "prev_above_sma_200",
+            "rule": "Yesterday's Close > Daily SMA(200)",
+            "reason": "Humbled Trader Macro Trend Gate — only evaluate trend-join longs in macro uptrends.",
+        })
+        predicates.append(lambda r: bool(r.get("prev_above_sma_200")))
+        if "strict" in low or "all gates" in low:
+            applied_filters.append({
+                "id": "ht_price_gates",
+                "label": "Price Gates >= 3/4",
+                "field": "price_gates_passed",
+                "rule": "Passes >= 3 of (>200D SMA, >PDH, >PMH, >=HOD)",
+                "reason": "Strict breakout confirmation across daily + premarket + HOD levels.",
+            })
+            predicates.append(lambda r: int(r.get("price_gates_passed") or 0) >= 3)
+
+        _add_col(cols, seen_cols, "gates_passed", "Gates (5)", "gates", "left")
+        _add_col(cols, seen_cols, "gap_pct", "Gap %", "pct_signed", "right")
+        _add_col(cols, seen_cols, "rvol_20", "RVOL", "num2", "right")
+        _add_col(cols, seen_cols, "pdh", "PDH", "usd", "right")
+        _add_col(cols, seen_cols, "pmh", "PMH", "usd", "right")
+        _add_col(cols, seen_cols, "hod", "HOD", "usd", "right")
+        _add_col(cols, seen_cols, "prev_sma_200", "200D SMA", "usd", "right")
+        sort_by, sort_dir = "gates_sort_score", "descending"
+        explanation.append(
+            "Applied Stage 2 Scanner B (Humbled Trader 5-Gate Trend Join): evaluates >10:00 AM ET window, "
+            "Yesterday Close > 200D SMA, Price > Yesterday High (PDH), Price > Premarket High (PMH via extended-hours 15m feed), "
+            "and Price >= Today's HOD, sorted by highest gate pass count first."
+        )
 
     # 1. Sector matching
     matched_sectors: list[str] = []
@@ -708,6 +917,7 @@ def run_ai_screener(prompt: str, refresh: bool = False) -> dict[str, Any]:
         "mapped": True,
         "prompt": raw,
         "as_of": as_of,
+        "market_session": ms_now,
         "universe_scanned": len(rows),
         "match_count": len(matched),
         "sort_by": sort_by,

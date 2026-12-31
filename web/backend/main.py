@@ -237,6 +237,7 @@ def api_stock(
     timeframe: str = Query("1D"),
     include_forecast: bool = Query(True),
     fast_forecast: bool = Query(True),
+    include_extended: bool = Query(False),
 ) -> dict[str, Any]:
     try:
         return get_stock_terminal_data(
@@ -244,6 +245,7 @@ def api_stock(
             timeframe=timeframe,
             include_forecast=include_forecast,
             fast_forecast=fast_forecast,
+            include_extended=include_extended,
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc

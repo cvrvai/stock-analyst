@@ -16,6 +16,7 @@ from sqlalchemy import select
 
 from .market_structure import (
     compute_canonical_price_levels,
+    compute_first_look_checklist,
     compute_market_structure,
     compute_strategy_automation,
     get_market_session_status,
@@ -80,7 +81,7 @@ def compute_horizon_mtf(ticker: str, horizon: str) -> dict[str, Any]:
     for tf in tfs:
         try:
             if tf in ("5M", "15M", "1MO"):
-                df, as_of, _src, freshness, lims = _fetch_extended_ohlcv(ticker, tf)
+                df, as_of, _src, freshness, lims, _ext_f, _anch = _fetch_extended_ohlcv(ticker, tf)
             else:
                 per = "730d" if tf == "1H" else "3y" if tf == "1D" else "5y"
                 pkt = md.get_ohlcv(ticker, timeframe=tf, period=per)
@@ -263,6 +264,7 @@ from .services import (
     analyze_sma_conditions,
     apply_sector_peer_comparison,
     compute_all_indicators,
+    get_daily_and_session_levels,
     get_stock_mtf_summary,
     resolve_symbol,
     validate_timeframe,
@@ -1113,8 +1115,9 @@ def build_v2_research_report(
     md = YFinanceMarketDataProvider()
 
     if tf in ("1M", "5M", "15M", "30M", "1MO"):
-        raw_df, data_as_of, _src, freshness, lims = _fetch_extended_ohlcv(tkr, tf)
+        raw_df, data_as_of, _src, freshness, lims, _ext_f, intra_anchors = _fetch_extended_ohlcv(tkr, tf)
     else:
+        intra_anchors = {}
         period_map = {"1D": "3y", "1W": "5y", "4H": "730d", "1H": "730d"}
         pkt = md.get_ohlcv(tkr, timeframe=tf, period=period_map[tf])
         raw_df, data_as_of, freshness, lims = pkt.df, pkt.data_as_of, pkt.freshness, pkt.limitations
@@ -1126,6 +1129,18 @@ def build_v2_research_report(
     ema_info = analyze_ema_conditions(ind_df)
     sma_info = analyze_sma_conditions(ind_df)
     structure = compute_market_structure(ind_df.tail(260), timeframe=tf)
+    session_levels = get_daily_and_session_levels(tkr, md=md, intraday_anchors=intra_anchors)
+    if session_levels.get("pdh") is not None:
+        structure["pdh"] = session_levels["pdh"]
+    if session_levels.get("pdl") is not None:
+        structure["pdl"] = session_levels["pdl"]
+    structure["pmh"] = session_levels.get("pmh")
+    structure["pml"] = session_levels.get("pml")
+    structure["hod"] = session_levels.get("hod")
+    structure["lod"] = session_levels.get("lod")
+    structure["sma_200_daily"] = session_levels.get("sma_200_daily")
+    structure["prev_day_close"] = session_levels.get("prev_day_close")
+    structure["gap_pct"] = session_levels.get("gap_pct")
     price_levels = compute_canonical_price_levels(ind_df.tail(260), structure)
 
     # Sync structure immediate/major levels to canonical single source of truth
@@ -1321,6 +1336,12 @@ def build_v2_research_report(
         "data_freshness": freshness,
         "limitations": lims,
         "market_session": get_market_session_status(),
+        "session_levels": session_levels,
+        "first_look_checklist": compute_first_look_checklist(
+            current_price=close,
+            session_levels=session_levels,
+            catalyst_count=len(news),
+        ),
         "lead_table": lead_table,
         "final_conclusion": final_conclusion,
         "bottom_summary": bottom_summary,

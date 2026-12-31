@@ -40,9 +40,9 @@ export const api = {
   search: (q: string) => fetchJson<SearchHit[]>(`/api/search?q=${encodeURIComponent(q)}`),
   overview: (refresh = false) =>
     fetchJson<Record<string, any>>(`/api/overview?refresh=${refresh ? "true" : "false"}`),
-  stock: (ticker: string, timeframe = "1D", includeForecast = true) =>
+  stock: (ticker: string, timeframe = "1D", includeForecast = true, includeExtended = false) =>
     fetchJson<StockPayload>(
-      `/api/stock/${encodeURIComponent(ticker)}?timeframe=${encodeURIComponent(timeframe)}&include_forecast=${includeForecast}`
+      `/api/stock/${encodeURIComponent(ticker)}?timeframe=${encodeURIComponent(timeframe)}&include_forecast=${includeForecast}&include_extended=${includeExtended}`
     ),
   stockMtf: (ticker: string) =>
     fetchJson<Record<string, any>>(`/api/stock/${encodeURIComponent(ticker)}/mtf`),

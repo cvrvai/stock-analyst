@@ -702,3 +702,110 @@ def test_empirical_upgrades_mfi_amt_friction_and_5gates():
     assert 0.0 <= vg["dsr"]["dsr_probability"] <= 1.0
     assert len(vg["parameter_stability"]["neighbors"]) == 5
     assert vg["null_benchmark"]["n_simulations"] == 200
+
+
+def test_humbled_trader_5gate_checklist_extended_hours_and_funnel():
+    """Verify PMH/HOD session splitting, 5-gate checklist clock/price rules, true daily PDH, and 2-stage funnel."""
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    import pandas as pd
+
+    from web.backend.market_structure import compute_first_look_checklist
+    from web.backend.services import _split_intraday_sessions
+
+    et = ZoneInfo("America/New_York")
+
+    # 1. Synthetic intraday frame spanning Premarket (08:00), RTH (09:30..11:00), After-Hours (16:30)
+    ts = pd.to_datetime(
+        [
+            "2026-12-29 08:00",
+            "2026-12-29 09:00",
+            "2026-12-29 09:30",
+            "2026-12-29 10:15",
+            "2026-12-29 11:00",
+            "2026-12-29 16:30",
+        ]
+    ).tz_localize(et)
+    df_intra = pd.DataFrame(
+        {
+            "Open": [100.0, 101.0, 101.5, 102.0, 103.5, 104.0],
+            "High": [101.2, 102.5, 102.0, 103.8, 104.5, 106.0],  # PMH = 102.5, RTH HOD = 104.5 (prior_hod = 103.8), AH = 106.0
+            "Low": [99.5, 100.5, 101.0, 101.8, 103.0, 103.8],
+            "Close": [101.0, 102.0, 101.8, 103.6, 104.4, 105.0],
+            "Volume": [50000, 60000, 200000, 250000, 300000, 40000],
+        },
+        index=ts,
+    )
+    rth_df, eth_df, eth_flags, anchors = _split_intraday_sessions(df_intra)
+    assert len(rth_df) == 3  # Only 09:30, 10:15, 11:00
+    assert len(eth_df) == 6
+    assert eth_flags == [True, True, False, False, False, True]
+    assert anchors["pmh"] == 102.5
+    assert anchors["hod"] == 104.5
+    assert anchors["prior_hod"] == 103.8
+
+    # 2. Evaluate 5-gate checklist during active 10:30 AM ET window vs 09:45 AM ET chop vs Weekend standby
+    levels = {
+        "pdh": 103.0,
+        "pdl": 98.0,
+        "prev_day_close": 101.0,
+        "sma_200_daily": 95.0,
+        "pmh": 102.5,
+        "pml": 99.5,
+        "hod": 104.5,
+        "lod": 101.0,
+        "prior_hod": 103.8,
+        "gap_pct": 3.4,
+        "rvol_daily": 2.3,
+    }
+    active_1030 = datetime(2026, 12, 29, 10, 30, tzinfo=et)  # Tuesday 10:30 ET
+    ck_pass = compute_first_look_checklist(104.4, levels, catalyst_count=2, now_utc=active_1030)
+    assert ck_pass["passed_count"] == 5
+    assert ck_pass["price_gates_passed"] == 4
+    assert ck_pass["scanner_a"]["in_play"] is True
+
+    chop_0945 = datetime(2026, 12, 29, 9, 45, tzinfo=et)  # Tuesday 09:45 ET (opening chop)
+    ck_chop = compute_first_look_checklist(104.4, levels, catalyst_count=2, now_utc=chop_0945)
+    assert ck_chop["gates"][0]["status"] == "wait" and ck_chop["passed_count"] == 4
+
+    wknd = datetime(2026, 12, 27, 12, 0, tzinfo=et)  # Sunday
+    ck_wknd = compute_first_look_checklist(90.0, levels, catalyst_count=0, now_utc=wknd)
+    assert ck_wknd["gates"][0]["status"] == "standby"
+    assert ck_wknd["price_gates_passed"] == 1  # Only prev_day_close (101) > sma_200 (95) passes; px=90 fails PDH/PMH/HOD
+
+    # 3. API payload verification (1D & 15M RTH vs Extended + true daily PDH)
+    st_1d = client.get("/api/stock/INTC?timeframe=1D&include_forecast=false")
+    assert st_1d.status_code == 200
+    j1d = st_1d.json()
+    assert "first_look_checklist" in j1d and len(j1d["first_look_checklist"]["gates"]) == 5
+    assert j1d["session_levels"]["pdh"] is not None
+    assert j1d["session_levels"]["sma_200_daily"] is not None
+
+    st_15_rth = client.get("/api/stock/INTC?timeframe=15M&include_forecast=false&include_extended=false")
+    st_15_eth = client.get("/api/stock/INTC?timeframe=15M&include_forecast=false&include_extended=true")
+    if st_15_rth.status_code == 200 and st_15_eth.status_code == 200:
+        jr = st_15_rth.json()
+        je = st_15_eth.json()
+        # True daily PDH must match 1D session_levels PDH on 15M chart!
+        assert jr["structure"]["pdh"] == j1d["session_levels"]["pdh"]
+        assert all(x is False for x in jr["ohlcv"]["is_extended"])
+        assert len(je["ohlcv"]["dates"]) >= len(jr["ohlcv"]["dates"])
+
+    # 4. 2-Stage Funnel in AI Screener (Scanner A & Scanner B)
+    sa_resp = client.post("/api/screener/ai", json={"prompt": "scanner a stocks in play"})
+    assert sa_resp.status_code == 200
+    saj = sa_resp.json()
+    assert saj["mapped"] is True
+    assert any(c["key"] == "gap_pct" for c in saj["columns"])
+    assert any(c["type"] == "gates" for c in saj["columns"])
+
+    sb_resp = client.post("/api/screener/ai", json={"prompt": "scanner b 5-gate trend join"})
+    assert sb_resp.status_code == 200
+    sbj = sb_resp.json()
+    assert sbj["mapped"] is True
+    assert "market_session" in sbj
+    assert any(c["type"] == "gates" for c in sbj["columns"])
+    assert any(c["key"] == "pmh" for c in sbj["columns"])
+    if sbj["rows"]:
+        assert len(sbj["rows"][0]["gates_detail"]) == 5
+        assert sbj["rows"][0]["prev_above_sma_200"] is True

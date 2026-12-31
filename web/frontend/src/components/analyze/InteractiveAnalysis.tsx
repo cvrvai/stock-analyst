@@ -62,7 +62,7 @@ export function InteractiveAnalysis({
               asOf ? `Updated ${asOf}` : null,
               `${timeframe} timeframe`,
               freshness || "delayed data",
-              "Strategy first · Hover to preview · Click to lock on chart",
+              "Top-down order · Hover to preview · Click to lock on chart",
             ]
               .filter(Boolean)
               .join(" · ")}

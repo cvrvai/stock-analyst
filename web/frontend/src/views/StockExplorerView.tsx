@@ -116,6 +116,7 @@ export function StockExplorerView({
     }
   });
   const [refreshSeq, setRefreshSeq] = useState(0);
+  const [includeExtended, setIncludeExtended] = useState(false);
 
   const [stock, setStock] = useState<StockPayload | null>(null);
   const [v2, setV2] = useState<StockV2Analysis | null>(null);
@@ -243,8 +244,9 @@ export function StockExplorerView({
     let cancelled = false;
     setLoading(true);
     setError(null);
+    const isIntra = ["1M", "5M", "15M", "30M", "1H"].includes(timeframe);
     api
-      .stock(ticker, timeframe, timeframe === "1D")
+      .stock(ticker, timeframe, timeframe === "1D", isIntra && includeExtended)
       .then((res) => {
         if (!cancelled) {
           setStock(res);
@@ -265,7 +267,7 @@ export function StockExplorerView({
     return () => {
       cancelled = true;
     };
-  }, [ticker, timeframe, refreshSeq]);
+  }, [ticker, timeframe, includeExtended, refreshSeq]);
 
   useEffect(() => {
     let cancelled = false;
@@ -521,6 +523,8 @@ export function StockExplorerView({
           lockedEvidenceId={lockedEvidenceId}
           activeScenario={activeScenario}
           chartHeight={effectiveChartHeight}
+          includeExtended={includeExtended}
+          onToggleExtended={setIncludeExtended}
           strategyMode={strategyMode}
           onStrategyModeChange={handleSelectStrategyMode}
           onAnnotationClick={handleAnnotationClick}
@@ -817,7 +821,14 @@ export function StockExplorerView({
                       ? [{ label: "Overnight gap flag", value: fmtPct(stock.volume_profile.overnight_gap_pct, true) }]
                       : []),
                     { label: "Market structure", value: v2?.structure?.structure_regime || "—" },
-                    { label: "Prev day high / low", value: `${fmtUsd(v2?.structure?.pdh)} / ${fmtUsd(v2?.structure?.pdl)}` },
+                    { label: "Prev day high / low (PDH / PDL)", value: `${fmtUsd(stock?.session_levels?.pdh ?? v2?.structure?.pdh)} / ${fmtUsd(stock?.session_levels?.pdl ?? v2?.structure?.pdl)}` },
+                    { label: "Premarket high / HOD", value: `${fmtUsd(stock?.session_levels?.pmh ?? v2?.structure?.pmh)} / ${fmtUsd(stock?.session_levels?.hod ?? v2?.structure?.hod)}` },
+                    {
+                      label: "First-look 5-gate status",
+                      value: (stock?.first_look_checklist || v2?.first_look_checklist)
+                        ? `${(stock?.first_look_checklist || v2?.first_look_checklist)!.passed_count}/5 (${(stock?.first_look_checklist || v2?.first_look_checklist)!.verdict})`
+                        : "—",
+                    },
                   ]}
                 />
               </section>

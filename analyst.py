@@ -140,6 +140,8 @@ def _cmd_analyze(args: argparse.Namespace) -> None:
             "current_price": rep.get("current_price"),
             "chg_1d_pct": rep.get("chg_1d_pct"),
             "market_session": rep.get("market_session"),
+            "session_levels": st.get("session_levels") or rep.get("session_levels"),
+            "first_look_checklist": st.get("first_look_checklist") or rep.get("first_look_checklist"),
             "quant_final_conclusion": fc,
             "price_levels": rep.get("price_levels"),
             "mtf_alignment": rep.get("mtf_alignment"),

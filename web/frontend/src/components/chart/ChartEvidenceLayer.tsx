@@ -8,6 +8,7 @@
  */
 
 import type { IChartApi, ISeriesApi, Logical } from "lightweight-charts";
+import { deoverlapYPositions } from "../chartDrawings";
 import type { AnalysisEvidence, ScenarioKey, TradePlan } from "../../types";
 
 interface Props {
@@ -167,6 +168,48 @@ export function ChartEvidenceLayer({
     if (!activeEv) return null;
     const ref = activeEv.chartReferences;
     const op = isLocked ? 1 : 0.82;
+
+    if (activeEv.category === "checklist" && ref.sessionLevels && ref.sessionLevels.length > 0) {
+      const validLvls = ref.sessionLevels
+        .map((lv) => ({ ...lv, y: toY(lv.price) }))
+        .filter((lv) => lv.y !== null && Number.isFinite(lv.y!)) as {
+          key: string;
+          label: string;
+          price: number;
+          passed?: boolean;
+          color?: string;
+          y: number;
+        }[];
+      if (validLvls.length === 0) return null;
+      const deoverlapped = deoverlapYPositions(
+        validLvls.map((l) => ({ id: l.key, y: l.y - 11 })),
+        22,
+        24,
+        Math.max(30, height - 24)
+      );
+      return (
+        <g opacity={op}>
+          {validLvls.map((lv, idx) => {
+            const col = lv.color || (lv.passed ? cPos : cNeg);
+            const pillY = deoverlapped.get(lv.key) ?? (lv.y - 11);
+            return (
+              <g key={lv.key}>
+                <line
+                  x1={0}
+                  x2={width}
+                  y1={lv.y}
+                  y2={lv.y}
+                  stroke={col}
+                  strokeWidth={1.35}
+                  strokeDasharray="5 3"
+                />
+                {renderPill(12 + (idx % 2) * 14, pillY, lv.label, col, activeEv.id)}
+              </g>
+            );
+          })}
+        </g>
+      );
+    }
 
     if (activeEv.category === "consolidation" || (ref.upperPrice !== undefined && ref.lowerPrice !== undefined)) {
       const yTop = ref.upperPrice !== undefined ? toY(ref.upperPrice) : null;

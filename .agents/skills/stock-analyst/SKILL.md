@@ -44,16 +44,18 @@ or modify historical prediction records after observing market outcomes.
    (Buffett's 5 Stoic principles). Distinguish strong companies from strong
    trading setups, report contradictory evidence and invalidation levels, and
    output "No qualifying setups" when thresholds are not met.
-7. **Strategy-First & Evidence-Tiered Auto Engine**: For single-stock analysis
-   and live chart automation, evaluate `strategy_automation` (7 deterministic
-   playbooks scored across 3 orthogonal factors: Higher-TF Regime × Volatility
-   State × Liquidity/Volume Flow via `MFI(14)`, `Vol Z-Score`, `RVOL`, `VWAP`)
-   FIRST. Restrict `Auto (Best Fit)` strictly to **Tier 1** (`Volatility Squeeze`,
-   `Breakout & Range`) and **Tier 2** (`Smart Money SMC`, `Trend Pullback & Fib`,
-   `Momentum & Divergence`) playbooks — **never** auto-select **Tier 3**
-   visual-only playbooks (`Reversal & Exhaustion`, `Heikin Ashi Trend`). Always
-   execute and backtest strictly on real OHLC data and pass strategies through
-   the 5-Gate Pre-Live Validator (`evaluate_prelive_validation_gates`).
+7. **Top-Down First-Look Checklist & Evidence-Tiered Auto Engine**: Follow the
+   top-down institutional order (`01` **5-Gate First-Look Checklist**:
+   `10:00–15:30 ET` window, `Yesterday Close > 200D SMA`, `Price > PDH`,
+   `Price > Premarket High PMH`, `Price >= HOD` + Scanner A `Gap % / RVOL`
+   context → `02` Higher-TF Trend & 200D SMA → `03` Key Levels & Market
+   Structure → `04` Volume & Money Flow → `05` Active Chart Strategy). The
+   chart still auto-applies the best **Tier 1** (`Volatility Squeeze`,
+   `Breakout & Range`) or **Tier 2** (`Smart Money SMC`, `Trend Pullback & Fib`,
+   `Momentum & Divergence`) playbook while excluding **Tier 3** visual-only
+   playbooks (`Reversal & Exhaustion`, `Heikin Ashi Trend`). Always execute and
+   backtest strictly on real OHLC data and pass strategies through the 5-Gate
+   Pre-Live Validator (`evaluate_prelive_validation_gates`).
 
 ## Reference Documentation (Progressive Disclosure)
 

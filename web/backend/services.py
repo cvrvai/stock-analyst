@@ -53,6 +53,7 @@ from market_data import (  # noqa: E402
     resolve_universe,
 )
 from .market_structure import (  # noqa: E402
+    compute_first_look_checklist,
     compute_market_structure,
     compute_strategy_automation,
     compute_volume_profile,
@@ -81,8 +82,75 @@ VALID_TIMEFRAMES = {"1M", "5M", "15M", "30M", "1H", "4H", "1D", "1W", "1MO"}
 INTRADAY_TIMEFRAMES = {"1M", "5M", "15M", "30M", "1H", "4H"}
 
 
-def _fetch_extended_ohlcv(ticker: str, tf: str) -> tuple[pd.DataFrame, date, str, str, list[str]]:
-    """Fetch 1M/5M/15M/30M/1MO OHLCV cleanly from yfinance with explicit free-feed caps."""
+def _split_intraday_sessions(df: pd.DataFrame) -> tuple[pd.DataFrame, pd.DataFrame, list[bool], dict[str, Any]]:
+    """Split prepost intraday DataFrame into RTH-only bars, full ETH bars, `is_extended` flags & PMH/HOD anchors."""
+    from zoneinfo import ZoneInfo
+
+    et_tz = ZoneInfo("America/New_York")
+    if df.empty:
+        return df, df, [], {"pmh": None, "pml": None, "hod": None, "lod": None, "prior_hod": None, "session_date": None}
+
+    idx = pd.to_datetime(df.index)
+    if idx.tz is not None:
+        idx_et = idx.tz_convert(et_tz)
+    else:
+        idx_et = idx.tz_localize("UTC").tz_convert(et_tz)
+
+    mins = idx_et.hour * 60 + idx_et.minute
+    date_strs = idx_et.strftime("%Y-%m-%d")
+
+    is_pm = (mins >= 4 * 60) & (mins < 9 * 60 + 30)
+    is_rth = (mins >= 9 * 60 + 30) & (mins < 16 * 60)
+    is_ah = (mins >= 16 * 60) & (mins <= 20 * 60)
+    keep_eth = is_pm | is_rth | is_ah
+
+    eth_df = df.loc[keep_eth].copy()
+    eth_mins = mins[keep_eth]
+    eth_is_ext = [bool(m < 9 * 60 + 30 or m >= 16 * 60) for m in eth_mins]
+
+    rth_df = df.loc[is_rth].copy()
+    if rth_df.empty:
+        rth_df = eth_df.copy()
+
+    # Determine latest active date (prefer latest date with RTH or PM bars)
+    valid_dates = list(dict.fromkeys(date_strs[keep_eth]))
+    rth_dates = list(dict.fromkeys(date_strs[is_rth]))
+    target_date = valid_dates[-1] if valid_dates else None
+    rth_target_date = rth_dates[-1] if rth_dates else target_date
+
+    pmh = pml = hod = lod = prior_hod = None
+    if target_date is not None:
+        pm_slice = df.loc[is_pm & (date_strs == target_date)]
+        if pm_slice.empty and rth_target_date and rth_target_date != target_date:
+            pm_slice = df.loc[is_pm & (date_strs == rth_target_date)]
+        if not pm_slice.empty:
+            pmh = round(float(pm_slice["High"].max()), 2)
+            pml = round(float(pm_slice["Low"].min()), 2)
+
+    if rth_target_date is not None:
+        rth_slice = df.loc[is_rth & (date_strs == rth_target_date)]
+        if not rth_slice.empty:
+            hod = round(float(rth_slice["High"].max()), 2)
+            lod = round(float(rth_slice["Low"].min()), 2)
+            prior_hod = round(float(rth_slice["High"].iloc[:-1].max()), 2) if len(rth_slice) >= 2 else hod
+
+    anchors = {
+        "pmh": pmh,
+        "pml": pml,
+        "hod": hod,
+        "lod": lod,
+        "prior_hod": prior_hod,
+        "session_date": rth_target_date or target_date,
+    }
+    return rth_df, eth_df, eth_is_ext, anchors
+
+
+def _fetch_extended_ohlcv(
+    ticker: str,
+    tf: str,
+    include_extended: bool = False,
+) -> tuple[pd.DataFrame, date, str, str, list[str], list[bool], dict[str, Any]]:
+    """Fetch 1M/5M/15M/30M/1H/1MO OHLCV cleanly from yfinance (with prepost=True on intraday for PMH/PML)."""
     import yfinance as yf
 
     spec_map = {
@@ -90,23 +158,109 @@ def _fetch_extended_ohlcv(ticker: str, tf: str) -> tuple[pd.DataFrame, date, str
         "5M": ("5m", "30d", "Free yfinance 5M feed limited to ~30 days (delayed)."),
         "15M": ("15m", "60d", "Free yfinance 15M feed limited to ~60 days (delayed)."),
         "30M": ("30m", "60d", "Free yfinance 30M feed limited to ~60 days (delayed)."),
+        "1H": ("60m", "60d", "Free yfinance 1H extended-hours feed covers ~60 days (delayed)."),
         "1MO": ("1mo", "10y", "Monthly bars cover up to 10 years (end-of-day/delayed)."),
     }
     interval, period, lim_note = spec_map[tf]
-    ck = f"ext_yf:{ticker}:{tf}"
+    is_intra = tf != "1MO"
+    ck = f"ext_yf_v2:{ticker}:{tf}"
     cached = _cache_get(ck, ttl_seconds=120.0 if tf in ("1M", "5M") else 300.0)
-    if cached is not None:
-        return cached
+    if cached is None:
+        raw = yf.download(
+            ticker,
+            period=period,
+            interval=interval,
+            prepost=is_intra,
+            progress=False,
+            auto_adjust=False,
+        )
+        df_all = _normalize_yf_ohlcv(raw, ticker)
+        if df_all.empty:
+            raise DataUnavailableError(f"No verified {tf} data available for {ticker}")
+        if is_intra:
+            rth_df, eth_df, eth_flags, anchors = _split_intraday_sessions(df_all)
+        else:
+            rth_df, eth_df, eth_flags, anchors = df_all, df_all, [False] * len(df_all), {}
+        cached = (rth_df, eth_df, eth_flags, anchors)
+        _cache_set(ck, cached)
 
-    raw = yf.download(ticker, period=period, interval=interval, progress=False, auto_adjust=False)
-    df = _normalize_yf_ohlcv(raw, ticker)
-    if df.empty:
-        raise DataUnavailableError(f"No verified {tf} data available for {ticker}")
-    as_of = pd.Timestamp(df.index[-1]).date()
-    freshness = "delayed" if tf in ("1M", "5M", "15M", "30M") else "end-of-day"
-    res = (df, as_of, "yfinance", freshness, [lim_note])
-    _cache_set(ck, res)
-    return res
+    rth_df, eth_df, eth_flags, anchors = cached
+    chosen_df = eth_df if (is_intra and include_extended) else rth_df
+    chosen_flags = eth_flags if (is_intra and include_extended) else [False] * len(chosen_df)
+    if chosen_df.empty:
+        raise DataUnavailableError(f"No verified {tf} session bars available for {ticker}")
+    as_of = pd.Timestamp(chosen_df.index[-1]).date()
+    freshness = "delayed" if tf in ("1M", "5M", "15M", "30M", "1H") else "end-of-day"
+    lims = [lim_note]
+    if is_intra and include_extended:
+        lims.append("Extended Hours (04:00–20:00 ET) enabled.")
+    return chosen_df, as_of, "yfinance", freshness, lims, chosen_flags, anchors
+
+
+def get_daily_and_session_levels(
+    ticker: str,
+    md: YFinanceMarketDataProvider | None = None,
+    intraday_anchors: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    """Return true Daily PDH, PDL, Prev Close, 200D SMA, Gap % + Intraday PMH/PML/HOD/LOD."""
+    ck = f"sess_lvls:{ticker}"
+    base = _cache_get(ck, ttl_seconds=300.0)
+    if base is None:
+        provider = md or YFinanceMarketDataProvider()
+        pdh = pdl = prev_close = today_open = sma_200 = gap_pct = rvol_d = daily_hod = daily_lod = None
+        try:
+            pkt_1d = provider.get_ohlcv(ticker, timeframe="1D", period="3y")
+            if not pkt_1d.df.empty:
+                ind_1d = compute_all_indicators(pkt_1d.df)
+                last_d = ind_1d.iloc[-1]
+                prev_d = ind_1d.iloc[-2] if len(ind_1d) >= 2 else last_d
+                pdh = round(float(prev_d["High"]), 2)
+                pdl = round(float(prev_d["Low"]), 2)
+                prev_close = round(float(prev_d["Close"]), 2)
+                today_open = round(float(last_d["Open"]), 2)
+                daily_hod = round(float(last_d["High"]), 2)
+                daily_lod = round(float(last_d["Low"]), 2)
+                if "sma_200" in ind_1d.columns and pd.notna(prev_d.get("sma_200")):
+                    sma_200 = round(float(prev_d["sma_200"]), 2)
+                elif "sma_200" in ind_1d.columns and pd.notna(last_d.get("sma_200")):
+                    sma_200 = round(float(last_d["sma_200"]), 2)
+                if pd.notna(last_d.get("rvol_20")):
+                    rvol_d = round(float(last_d["rvol_20"]), 2)
+                if prev_close and prev_close > 0 and today_open:
+                    gap_pct = round(((today_open - prev_close) / prev_close) * 100.0, 2)
+        except Exception:
+            pass
+
+        # Best-effort 15m extended-hours fetch for PMH / HOD if not already supplied
+        pm_anchors: dict[str, Any] = {}
+        try:
+            _, _, _, _, _, _, pm_anchors = _fetch_extended_ohlcv(ticker, "15M", include_extended=False)
+        except Exception:
+            pm_anchors = {}
+
+        base = {
+            "pdh": pdh,
+            "pdl": pdl,
+            "prev_day_close": prev_close,
+            "today_open": today_open,
+            "sma_200_daily": sma_200,
+            "gap_pct": gap_pct,
+            "rvol_daily": rvol_d,
+            "pmh": pm_anchors.get("pmh"),
+            "pml": pm_anchors.get("pml"),
+            "hod": pm_anchors.get("hod") if pm_anchors.get("hod") is not None else daily_hod,
+            "lod": pm_anchors.get("lod") if pm_anchors.get("lod") is not None else daily_lod,
+            "prior_hod": pm_anchors.get("prior_hod") if pm_anchors.get("prior_hod") is not None else daily_hod,
+            "session_date": pm_anchors.get("session_date"),
+        }
+        _cache_set(ck, base)
+
+    out = dict(base)
+    if intraday_anchors:
+        for k in ("pmh", "pml", "hod", "lod", "prior_hod", "session_date"):
+            if intraday_anchors.get(k) is not None:
+                out[k] = intraday_anchors[k]
+    return out
 
 _CACHE_LOCK = threading.Lock()
 _TTL_CACHE: dict[str, tuple[float, Any]] = {}
@@ -593,12 +747,17 @@ def get_stock_terminal_data(
     timeframe: str = "1D",
     include_forecast: bool = True,
     fast_forecast: bool = True,
+    include_extended: bool = False,
 ) -> dict[str, Any]:
     tkr, resolved_from = resolve_symbol(ticker)
     tf = validate_timeframe(timeframe)
     md = YFinanceMarketDataProvider()
-    if tf in ("1M", "5M", "15M", "30M", "1MO"):
-        raw_df, data_as_of, data_source, data_freshness, data_lims = _fetch_extended_ohlcv(tkr, tf)
+    ext_flags_all: list[bool] = []
+    intra_anchors: dict[str, Any] = {}
+    if tf in ("1M", "5M", "15M", "30M", "1MO") or (tf == "1H" and include_extended):
+        raw_df, data_as_of, data_source, data_freshness, data_lims, ext_flags_all, intra_anchors = _fetch_extended_ohlcv(
+            tkr, tf, include_extended=include_extended
+        )
         pkt = None
     else:
         period_map = {"1D": "3y", "1W": "5y", "4H": "730d", "1H": "730d"}
@@ -608,6 +767,12 @@ def get_stock_terminal_data(
         data_source = pkt.source
         data_freshness = pkt.freshness
         data_lims = pkt.limitations
+
+    raw_df = raw_df.copy()
+    if ext_flags_all and len(ext_flags_all) == len(raw_df):
+        raw_df["_is_ext"] = ext_flags_all
+    else:
+        raw_df["_is_ext"] = False
 
     ind_df = compute_all_indicators(raw_df)
     if ind_df.empty:
@@ -643,6 +808,20 @@ def get_stock_terminal_data(
         view["anchored_vwap"] = np.nan
 
     structure = compute_market_structure(view, timeframe=tf)
+    session_levels = get_daily_and_session_levels(tkr, md=md, intraday_anchors=intra_anchors)
+    # Override intraday PDH/PDL with Yesterday's TRUE Daily High/Low (fixes prior-candle bug!)
+    if session_levels.get("pdh") is not None:
+        structure["pdh"] = session_levels["pdh"]
+    if session_levels.get("pdl") is not None:
+        structure["pdl"] = session_levels["pdl"]
+    structure["pmh"] = session_levels.get("pmh")
+    structure["pml"] = session_levels.get("pml")
+    structure["hod"] = session_levels.get("hod")
+    structure["lod"] = session_levels.get("lod")
+    structure["sma_200_daily"] = session_levels.get("sma_200_daily")
+    structure["prev_day_close"] = session_levels.get("prev_day_close")
+    structure["gap_pct"] = session_levels.get("gap_pct")
+
     strategy_automation = compute_strategy_automation(view, structure, ema_info=ema_info, patterns=patterns)
     volume_profile = compute_volume_profile(view, bins=24, timeframe=tf)
     market_session = get_market_session_status()
@@ -683,6 +862,7 @@ def get_stock_terminal_data(
     ohlcv = {
         "dates": dates,
         "timestamps": timestamps,
+        "is_extended": [bool(x) for x in view["_is_ext"].to_numpy()] if "_is_ext" in view.columns else [False] * len(view),
         "open": _arr("Open"),
         "high": _arr("High"),
         "low": _arr("Low"),
@@ -791,16 +971,26 @@ def get_stock_terminal_data(
             "neutral_indicators": neut_inds,
         }
 
+    last_close_val = float(view["Close"].iloc[-1]) if not view.empty else None
+    first_look_checklist = compute_first_look_checklist(
+        current_price=last_close_val,
+        session_levels=session_levels,
+        catalyst_count=len(news_payload),
+    )
+
     return _clean_json(
         {
             "ticker": tkr,
             "resolved_from": resolved_from,
             "timeframe": tf,
+            "include_extended": bool(is_intraday and include_extended),
             "data_as_of": data_as_of.isoformat(),
             "data_source": data_source,
             "data_freshness": data_freshness,
             "limitations": data_lims,
             "market_session": market_session,
+            "session_levels": session_levels,
+            "first_look_checklist": first_look_checklist,
             "structure": structure,
             "strategy_automation": strategy_automation,
             "volume_profile": volume_profile,
